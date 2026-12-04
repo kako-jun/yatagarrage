@@ -96,6 +96,9 @@ const TICKER_SEPARATOR = '　／　'
 const TICKER_SPEED_PX = 72
 const TICKER_LEFT = 120
 
+/** 上部スーパーの光学センタリング目標: L 字左帯を除いた映像エリアの左右中心 */
+const NEWS_SUPER_CENTER_X = (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2
+
 /**
  * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
  * 文字サイズは画面高 600 に対する比率で設計した (根拠は REPORT 参照):
@@ -502,7 +505,7 @@ tickerContainer.addChild(this.tickerText)
 // 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず、可読性は太字の
 // 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)。
 // v7: 行ごとに Text を分け、各行の「インク (実際に塗られる字形) の中心」が
-// 画面中央 (VIEW_WIDTH / 2) に来るよう光学センタリングする。従来は複数行
+// 映像エリアの左右中央 (NEWS_SUPER_CENTER_X) に来るよう光学センタリングする。従来は複数行
 // Text の送り幅 (advance) 中心で揃えていたため、字形のインク中心が最大で
 // 約 1.5px 左に寄って見えた。実測と補正方法は setNewsSuper /
 // measureNewsInkOffset を参照。
@@ -577,7 +580,8 @@ this.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 
 /**
  * 上部ニュース (スーパー) を行単位で表示する (v7)。
- * 各行を独立した Text にし、行ごとに「インク中心」が画面中央へ来るよう
+ * 各行を独立した Text にし、行ごとに「インク中心」が映像エリアの
+ * 左右中央 (NEWS_SUPER_CENTER_X = L 字左帯を除いた中心) へ来るよう
  * x を補正する (光学センタリング)。行送りは従来と同じ 33px、開始 y も
  * 従来と同じ 42px で、他の要素 (L 字・字幕・ティッカー) は動かさない。
  */
@@ -611,7 +615,7 @@ const applied = rendered ?? this.measureNewsInkOffset(lines[i])
 this.newsAppliedOffsets[i] = applied
 // +0.5 はラスタライズ時の半画素丸めの補償 (実測で残差が -1.0px に
 // 張り付いたため。詳細は v7 レポートの実測表を参照)
-t.x = VIEW_WIDTH / 2 - applied + 0.5
+t.x = NEWS_SUPER_CENTER_X - applied + 0.5
 t.y = 42 + i * 33
 })
 }
@@ -630,7 +634,7 @@ const rendered = this.measureRenderedInkOffset(t)
 if (rendered === null) return
 if (this.newsAppliedOffsets[i] !== rendered) {
 this.newsAppliedOffsets[i] = rendered
-t.x = VIEW_WIDTH / 2 - rendered + 0.5
+t.x = NEWS_SUPER_CENTER_X - rendered + 0.5
 }
 })
 }
