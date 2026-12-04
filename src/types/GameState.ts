@@ -6,6 +6,9 @@ export const PLAY_AREA_RIGHT = VIEW_WIDTH
 export const PLAY_AREA_TOP = 0
 export const PLAY_AREA_BOTTOM = 560
 
+/** 映像エリア (L 字左帯を除いた再生エリア) の左右中心 X */
+export const PLAY_AREA_CENTER_X = (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2
+
 export type Vec2 = { x: number; y: number }
 
 export type Entity = {

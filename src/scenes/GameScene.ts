@@ -29,6 +29,7 @@ BulletFlags,
 Enemy,
 GameState,
 PLAY_AREA_BOTTOM,
+PLAY_AREA_CENTER_X,
 PLAY_AREA_LEFT,
 PLAY_AREA_RIGHT,
 PLAY_AREA_TOP,
@@ -97,7 +98,7 @@ const TICKER_SPEED_PX = 72
 const TICKER_LEFT = 120
 
 /** 上部スーパーの光学センタリング目標: L 字左帯を除いた映像エリアの左右中心 */
-const NEWS_SUPER_CENTER_X = (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2
+const NEWS_SUPER_CENTER_X = PLAY_AREA_CENTER_X
 
 /**
  * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
@@ -503,7 +504,7 @@ align: 'center',
 },
 })
 this.captionText.anchor.set(0.5, 0.5)
-this.captionText.x = (PLAY_AREA_LEFT + VIEW_WIDTH) / 2
+this.captionText.x = PLAY_AREA_CENTER_X
 this.captionText.y = PLAY_AREA_BOTTOM - 24
 this.uiLayer.addChild(this.captionText)
 
@@ -753,7 +754,7 @@ this.captionVisible = true
 this.captionText.text = line.text
 this.captionText.style.fill = line.speaker === 'kaisetsu'? 0xffea00: 0xffffff
 this.captionText.visible = true
-const centerX = (PLAY_AREA_LEFT + VIEW_WIDTH) / 2
+const centerX = PLAY_AREA_CENTER_X
 const bandW = this.captionText.width + 36
 const bandH = 36
 this.captionBand.clear()

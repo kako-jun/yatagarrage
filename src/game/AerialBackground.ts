@@ -1,5 +1,5 @@
 import { Assets, CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js'
-import { PLAY_AREA_BOTTOM, PLAY_AREA_LEFT, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
+import { PLAY_AREA_BOTTOM, PLAY_AREA_CENTER_X, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
 import plateUrl from '../assets/aerial-plate-square.jpg'
 import hazeUrl from '../assets/haze.jpg'
 
@@ -26,7 +26,7 @@ import hazeUrl from '../assets/haze.jpg'
  * - 傾く/回るのはこのコンテナの中だけ。弾の軌道は真下から真っすぐのまま
  */
 
-const CENTER_X = (PLAY_AREA_LEFT + VIEW_WIDTH) / 2
+const CENTER_X = PLAY_AREA_CENTER_X
 const CENTER_Y = PLAY_AREA_BOTTOM / 2
 
 /** モザイク描画用オフスクリーンの解像度 (= ドット絵の実解像度) */
