@@ -650,7 +650,7 @@ const key = t.text
 if (this.renderedInkOffsetCache.has(key)) return this.renderedInkOffsetCache.get(key) ?? null
 let offset: number | null = null
 try {
-const source = (t.texture as unknown as { source?: { resource?: unknown; resolution?: number } } | undefined)?.source
+const source = (t as unknown as { texture?: { source?: { resource?: unknown; resolution?: number } } }).texture?.source
 const resource = source?.resource as HTMLCanvasElement | undefined
 if (resource && typeof resource.getContext === 'function' && resource.width > 0) {
 const w = resource.width
