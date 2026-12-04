@@ -92,6 +92,10 @@ export type GameState = {
   redSince: (number | null)[]
   /** プレイヤーが赤エピソード (赤エリア滞在) の最中か。神回避ボーナスの 1 回性管理 */
   redEpisodeActive: boolean
+  /** 赤エピソード開始時点のプレイヤーエリア。エピソード外では null */
+  redEpisodeStartArea: number | null
+  /** 赤エピソード中にプレイヤーがエリアを移動したか。神回避ボーナスの付与資格 */
+  redEpisodeMoved: boolean
   /** 生存スコアを次に加算する時刻 (ms) */
   nextScoreAt: number
   /** 上部ニュースの優先表示 (文言と表示期限 ms)。表示そのものはシーン側 */
@@ -124,6 +128,8 @@ export const createInitialGameState = (): GameState => ({
   dangerScores: new Array<number>(9).fill(0),
   redSince: new Array<number | null>(9).fill(null),
   redEpisodeActive: false,
+  redEpisodeStartArea: null,
+  redEpisodeMoved: false,
   nextScoreAt: 1000,
   newsPriority: null,
 })

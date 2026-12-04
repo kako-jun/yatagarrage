@@ -78,6 +78,16 @@ export type DangerTracking = {
    * 神回避ボーナスはエピソード終了 (離脱) 時に 1 回だけ付与する。
    */
   redEpisodeActive: boolean
+  /** エピソード開始時点のプレイヤーエリア。エピソード外では null */
+  redEpisodeStartArea: number | null
+  /**
+   * エピソード中にプレイヤーがエリアを一度でも移動したか。
+   * 神回避ボーナスは「移動による回避」にのみ付与する: 危険度が閾値付近で
+   * 揺れてエピソードが自然に終わるだけでは (プレイヤーが動いていなくても)
+   * ボーナスが繰り返し付いてしまうため、移動していないエピソードの
+   * 終了では escapeCompleted を立てない
+   */
+  redEpisodeMoved: boolean
 }
 
 export type DangerUpdate = DangerTracking & {
@@ -88,7 +98,10 @@ export type DangerUpdate = DangerTracking & {
    * なり、以後の update 自体が遮断されるので実害はない
    */
   playerHit: boolean
-  /** プレイヤーが被弾せずに赤エピソードを抜けた (神回避ボーナス対象) */
+  /**
+   * プレイヤーが被弾せずに赤エピソードを抜けた (神回避ボーナス対象)。
+   * ただしエピソード中にエリア移動があった場合のみ true になる
+   */
   escapeCompleted: boolean
 }
 
@@ -98,7 +111,10 @@ export type DangerUpdate = DangerTracking & {
  * - 無敵期間中 (nowMs < invincibleUntilMs) はプレイヤーエリアの滞留
  *   タイマーを進めない。無敵が明けてから RED_GRACE_MS の猶予が始まる
  * - エピソードはプレイヤーエリア単位で見る: 赤エリアから別の赤エリアへ
- *   移ってもエピソードは継続し、安全な状態になって初めて離脱になる
+ *   移ってもエピソードは継続し、安全な状態になって初めて離脱になる。
+ *   赤→赤の移動も「移動した事実」としては数える
+ * - ボーナス (escapeCompleted) はエピソード中にプレイヤーがエリアを
+ *   移動した場合にのみ立つ。動かないまま危険が自然に過ぎた場合は立てない
  * - 被弾したフレームでは離脱にはならない (ボーナスは付与しない)
  */
 export function updateDangerTracking(
@@ -119,6 +135,8 @@ export function updateDangerTracking(
   }
 
   let redEpisodeActive = prev.redEpisodeActive
+  let redEpisodeStartArea = prev.redEpisodeStartArea
+  let redEpisodeMoved = prev.redEpisodeMoved
   let playerHit = false
   let escapeCompleted = false
 
@@ -126,7 +144,19 @@ export function updateDangerTracking(
     // 無敵中はタイマーを進めず、エピソードも開始しない
     redSince[playerArea] = null
     redEpisodeActive = false
+    redEpisodeStartArea = null
+    redEpisodeMoved = false
   } else if (isDangerous(scores[playerArea])) {
+    if (!redEpisodeActive) {
+      // エピソード開始: 開始エリアを記録し、移動フラグを初期化する
+      redEpisodeStartArea = playerArea
+      redEpisodeMoved = false
+    } else if (redEpisodeStartArea === null) {
+      redEpisodeStartArea = playerArea
+    } else if (playerArea !== redEpisodeStartArea) {
+      // 赤→赤を含むエリア移動はボーナス資格として数える
+      redEpisodeMoved = true
+    }
     if (redSince[playerArea] === null) {
       redSince[playerArea] = nowMs
     }
@@ -139,16 +169,24 @@ export function updateDangerTracking(
     if (nowMs - (redSince[playerArea] as number) >= RED_GRACE_MS) {
       playerHit = true
       redEpisodeActive = false
+      redEpisodeStartArea = null
+      redEpisodeMoved = false
       // redSince[playerArea] はここでは消さない。被弾後もエリアが赤い間は
       // playerHit が返り続ける (DangerUpdate.playerHit のコメント参照)
     }
   } else {
-    if (redEpisodeActive) escapeCompleted = true
+    // ボーナスはエピソード中にエリア移動した場合のみ (神回避 = 移動による回避)。
+    // このフレームで安全なエリアへ移ったこと自体も「移動」として数える
+    const movedThisFrame =
+      redEpisodeStartArea !== null && playerArea !== redEpisodeStartArea
+    if (redEpisodeActive && (redEpisodeMoved || movedThisFrame)) escapeCompleted = true
     redSince[playerArea] = null
     redEpisodeActive = false
+    redEpisodeStartArea = null
+    redEpisodeMoved = false
   }
 
-  return { redSince, redEpisodeActive, playerHit, escapeCompleted }
+  return { redSince, redEpisodeActive, redEpisodeStartArea, redEpisodeMoved, playerHit, escapeCompleted }
 }
 
 export function isWarning(score: number): boolean {

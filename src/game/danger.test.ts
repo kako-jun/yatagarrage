@@ -162,6 +162,8 @@ describe('updateDangerTracking (赤エピソードと滞留判定)', () => {
   const initialTracking = (): DangerTracking => ({
     redSince: new Array<number | null>(9).fill(null),
     redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
   })
   /** playerArea だけが危険閾値に達したスコア列 */
   const redAt = (playerArea: number): number[] => {
@@ -186,14 +188,16 @@ describe('updateDangerTracking (赤エピソードと滞留判定)', () => {
     const staying2 = updateDangerTracking(staying, redAt(4), 4, 200, NO_INVINCIBLE)
     expect(staying2.escapeCompleted).toBe(false)
 
-    // 安全なエリアへ離脱したフレームで 1 回だけ立つ
-    const escaped = updateDangerTracking(staying2, safe, 4, 300, NO_INVINCIBLE)
+    // 安全なエリアへ移動して離脱したフレームで 1 回だけ立つ
+    // (新仕様: ボーナスはエピソード中にエリア移動した場合のみ。
+    //  同じエリアに留まったまま安全化した場合は立たない)
+    const escaped = updateDangerTracking(staying2, safe, 5, 300, NO_INVINCIBLE)
     expect(escaped.escapeCompleted).toBe(true)
     expect(escaped.redEpisodeActive).toBe(false)
     expect(escaped.redSince[4]).toBeNull()
 
     // その後も安全なままだと再発しない
-    const after = updateDangerTracking(escaped, safe, 4, 400, NO_INVINCIBLE)
+    const after = updateDangerTracking(escaped, safe, 5, 400, NO_INVINCIBLE)
     expect(after.escapeCompleted).toBe(false)
   })
 

@@ -206,6 +206,8 @@ state.microOffset = { x: 0, y: 0}
 state.dangerScores = new Array<number>(AREA_COUNT).fill(0)
 state.redSince = new Array<number | null>(AREA_COUNT).fill(null)
 state.redEpisodeActive = false
+state.redEpisodeStartArea = null
+state.redEpisodeMoved = false
 // 生存スコアの次回加算時刻は復元された経過時刻から導出する。
 // 固定値 1000 を入れると elapsedMs > 0 の復元 state で即時多重加算される。
 // 新規 state (elapsedMs = 0) では従来通り 1000 になる
@@ -336,7 +338,12 @@ const state = this.state
 state.dangerScores = computeAreaDanger(state.enemyBullets, state.enemies)
 const playerArea = areaFromPoint(state.player.x, state.player.y)
 const result = updateDangerTracking(
-{ redSince: state.redSince, redEpisodeActive: state.redEpisodeActive},
+{
+redSince: state.redSince,
+redEpisodeActive: state.redEpisodeActive,
+redEpisodeStartArea: state.redEpisodeStartArea,
+redEpisodeMoved: state.redEpisodeMoved,
+},
 state.dangerScores,
 playerArea,
 state.elapsedMs,
@@ -344,6 +351,8 @@ state.invincibleUntilMs,
 )
 state.redSince = result.redSince
 state.redEpisodeActive = result.redEpisodeActive
+state.redEpisodeStartArea = result.redEpisodeStartArea
+state.redEpisodeMoved = result.redEpisodeMoved
 if (result.escapeCompleted) {
 // 神回避ボーナス: 赤エピソードを被弾せずに抜けた時点で 1 回だけ付与
 // v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
