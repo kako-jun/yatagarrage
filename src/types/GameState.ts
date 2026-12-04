@@ -90,6 +90,8 @@ export type GameState = {
   dangerScores: number[]
   /** エリアごとに「赤くなった時刻 (ms)」。赤でないエリアは null */
   redSince: (number | null)[]
+  /** プレイヤーが赤エピソード (赤エリア滞在) の最中か。神回避ボーナスの 1 回性管理 */
+  redEpisodeActive: boolean
   /** 生存スコアを次に加算する時刻 (ms) */
   nextScoreAt: number
   /** 上部ニュースの優先表示 (文言と表示期限 ms)。表示そのものはシーン側 */
@@ -121,6 +123,7 @@ export const createInitialGameState = (): GameState => ({
   // エリア数は 3×3 = 9 (areas.AREA_COUNT と一致させる)
   dangerScores: new Array<number>(9).fill(0),
   redSince: new Array<number | null>(9).fill(null),
+  redEpisodeActive: false,
   nextScoreAt: 1000,
   newsPriority: null,
 })

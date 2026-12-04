@@ -65,6 +65,82 @@ export function isDangerous(score: number): boolean {
   return score >= DANGER_THRESHOLD
 }
 
+/**
+ * 赤エリア滞留の追跡状態 (プレーンなデータのみ)。
+ * GameState 側に保持し、毎フレーム updateDangerTracking へ渡す。
+ */
+export type DangerTracking = {
+  /** エリアごとに「赤くなった時刻 (ms)」。赤でないエリアは null */
+  redSince: (number | null)[]
+  /**
+   * プレイヤーが現在「赤エピソード」の中にいるか。
+   * エピソード = プレイヤーの居るエリアが赤くなってから安全になるまで。
+   * 神回避ボーナスはエピソード終了 (離脱) 時に 1 回だけ付与する。
+   */
+  redEpisodeActive: boolean
+}
+
+export type DangerUpdate = DangerTracking & {
+  /** プレイヤーが赤エリアに RED_GRACE_MS 滞留し、被弾した */
+  playerHit: boolean
+  /** プレイヤーが被弾せずに赤エピソードを抜けた (神回避ボーナス対象) */
+  escapeCompleted: boolean
+}
+
+/**
+ * 危険度スコアから滞留タイマーと赤エピソードを 1 フレーム進める純粋関数。
+ *
+ * - 無敵期間中 (nowMs < invincibleUntilMs) はプレイヤーエリアの滞留
+ *   タイマーを進めない。無敵が明けてから RED_GRACE_MS の猶予が始まる
+ * - エピソードはプレイヤーエリア単位で見る: 赤エリアから別の赤エリアへ
+ *   移ってもエピソードは継続し、安全な状態になって初めて離脱になる
+ * - 被弾したフレームでは離脱にはならない (ボーナスは付与しない)
+ */
+export function updateDangerTracking(
+  prev: DangerTracking,
+  scores: number[],
+  playerArea: number,
+  nowMs: number,
+  invincibleUntilMs: number,
+): DangerUpdate {
+  const redSince = prev.redSince.slice()
+  for (let i = 0; i < AREA_COUNT; i++) {
+    if (i === playerArea) continue
+    if (isDangerous(scores[i])) {
+      if (redSince[i] === null) redSince[i] = nowMs
+    } else {
+      redSince[i] = null
+    }
+  }
+
+  let redEpisodeActive = prev.redEpisodeActive
+  let playerHit = false
+  let escapeCompleted = false
+
+  if (nowMs < invincibleUntilMs) {
+    // 無敵中はタイマーを進めず、エピソードも開始しない
+    redSince[playerArea] = null
+    redEpisodeActive = false
+  } else if (isDangerous(scores[playerArea])) {
+    if (redSince[playerArea] === null) {
+      redSince[playerArea] = nowMs
+    }
+    // エリアが赤くなった時刻はプレイヤーの入場より前でもよい
+    // (滞留判定はエリア単位)。エピソードは「赤の中にいる間」全体で見る
+    redEpisodeActive = true
+    if (nowMs - (redSince[playerArea] as number) >= RED_GRACE_MS) {
+      playerHit = true
+      redEpisodeActive = false
+    }
+  } else {
+    if (redEpisodeActive) escapeCompleted = true
+    redSince[playerArea] = null
+    redEpisodeActive = false
+  }
+
+  return { redSince, redEpisodeActive, playerHit, escapeCompleted }
+}
+
 export function isWarning(score: number): boolean {
   return score >= WARNING_THRESHOLD && score < DANGER_THRESHOLD
 }

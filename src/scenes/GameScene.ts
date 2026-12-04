@@ -9,6 +9,7 @@ areaIndexFromKeyCode,
 areaNumber,
 areaRect,
 } from '../game/areas'
+import { pickMicroOffset, planPath } from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
 import { clamp} from '../game/collision'
 import {
@@ -16,7 +17,7 @@ computeAreaDanger,
 isDangerous,
 isWarning,
 RED_GRACE_MS,
-trajectoryClearance,
+updateDangerTracking,
 } from '../game/danger'
 import { GravityField} from '../game/GravityField'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
@@ -190,6 +191,7 @@ state.path = []
 state.microOffset = { x: 0, y: 0}
 state.dangerScores = new Array<number>(AREA_COUNT).fill(0)
 state.redSince = new Array<number | null>(AREA_COUNT).fill(null)
+state.redEpisodeActive = false
 state.nextScoreAt = 1000
 state.newsPriority = null
 this.newsShown = ''
@@ -239,61 +241,11 @@ this.onGameOver?.(this.state.score)
 private selectArea(index: number): void {
 if (!this.state) return
 const player = this.state.player
-const currentArea = areaFromPoint(player.x, player.y)
-if (index!== currentArea && isDangerous(this.state.dangerScores[currentArea])) {
-// 赤エリアからの離脱ボーナス (神回避)。
-// v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
-this.state.score += ESCAPE_BONUS
-this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
-}
+// 神回避ボーナスはここでは付けない。選択の連打で稼げてしまうため、
+// 実際に危険エリアの外へ出た時点で updateDanger が付与する
 this.state.selectedArea = index
-this.state.path = this.planPath({ x: player.x, y: player.y}, index)
+this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
-}
-
-/** 弾道との最小距離が最大になる経路候補を選ぶ */
-private planPath(from: { x: number; y: number}, targetIndex: number): { x: number; y: number}[] {
-if (!this.state) return []
-const goal = areaCenter(targetIndex)
-if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return []
-const bullets = this.state.enemyBullets
-const candidates: { x: number; y: number}[][] = [
-[goal],
-[
-{ x: goal.x, y: from.y},
-goal,
-],
-[
-{ x: from.x, y: goal.y},
-goal,
-],
-[areaCenter(4), goal],
-]
-let best: { x: number; y: number}[] = candidates[0]
-let bestScore = Number.NEGATIVE_INFINITY
-for (const route of candidates) {
-let clearance = Number.POSITIVE_INFINITY
-let length = 0
-let prev = from
-for (const wp of route) {
-const segLen = Math.hypot(wp.x - prev.x, wp.y - prev.y)
-length += segLen
-const steps = Math.max(1, Math.floor(segLen / 24))
-for (let s = 0; s <= steps; s++) {
-const x = prev.x + ((wp.x - prev.x) * s) / steps
-const y = prev.y + ((wp.y - prev.y) * s) / steps
-const c = trajectoryClearance(x, y, bullets, 0.8)
-if (c < clearance) clearance = c
-}
-prev = wp
-}
-const score = Math.min(clearance, 220) - length * 0.05
-if (score > bestScore) {
-bestScore = score
-best = route
-}
-}
-return best
 }
 
 private updatePlayerMovement(deltaMs: number): void {
@@ -321,7 +273,7 @@ player.y += (dy / dist) * step
 // エリア内マイクロ回避: 中心付近で最も弾道から遠いオフセットへ寄り続ける
 if (this.state.elapsedMs - this.microSampleAt >= MICRO_SAMPLE_INTERVAL_MS) {
 this.microSampleAt = this.state.elapsedMs
-this.state.microOffset = this.pickMicroOffset()
+this.state.microOffset = pickMicroOffset(this.state.selectedArea, this.state.enemyBullets)
 }
 const center = areaCenter(this.state.selectedArea)
 const desiredX = center.x + this.state.microOffset.x
@@ -353,49 +305,33 @@ player.vy = 0
 }
 }
 
-private pickMicroOffset(): { x: number; y: number} {
-if (!this.state) return { x: 0, y: 0}
-const rect = areaRect(this.state.selectedArea)
-const center = areaCenter(this.state.selectedArea)
-const bullets = this.state.enemyBullets
-const inset = 40
-let best = { x: 0, y: 0}
-let bestScore = Number.NEGATIVE_INFINITY
-for (const ox of [-64, -32, 0, 32, 64]) {
-for (const oy of [-52, -26, 0, 26, 52]) {
-const x = clamp(center.x + ox, rect.x + inset, rect.x + rect.width - inset)
-const y = clamp(center.y + oy, rect.y + inset, rect.y + rect.height - inset)
-const clearance = Math.min(trajectoryClearance(x, y, bullets, 0.7), 170)
-const score = clearance - Math.hypot(x - center.x, y - center.y) * 0.18
-if (score > bestScore) {
-bestScore = score
-best = { x: x - center.x, y: y - center.y}
-}
-}
-}
-return best
-}
-
-/** 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする */
+/**
+ * 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする。
+ * 滞留タイマーと赤エピソードの進行は danger.updateDangerTracking が担う。
+ * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
+ * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
+ */
 private updateDanger(): void {
 if (!this.state) return
 const state = this.state
-const now = state.elapsedMs
 state.dangerScores = computeAreaDanger(state.enemyBullets, state.enemies)
 const playerArea = areaFromPoint(state.player.x, state.player.y)
-for (let i = 0; i < AREA_COUNT; i++) {
-if (isDangerous(state.dangerScores[i])) {
-if (state.redSince[i] === null) {
-state.redSince[i] = now
-// v3: 危険の告知は赤い予告エリアの見た目だけで行う。
-// 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
+const result = updateDangerTracking(
+{ redSince: state.redSince, redEpisodeActive: state.redEpisodeActive},
+state.dangerScores,
+playerArea,
+state.elapsedMs,
+state.invincibleUntilMs,
+)
+state.redSince = result.redSince
+state.redEpisodeActive = result.redEpisodeActive
+if (result.escapeCompleted) {
+// 神回避ボーナス: 赤エピソードを被弾せずに抜けた時点で 1 回だけ付与
+// v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
+state.score += ESCAPE_BONUS
+this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
-} else {
-state.redSince[i] = null
-}
-}
-const since = state.redSince[playerArea]
-if (since!== null && now - since >= RED_GRACE_MS && state.elapsedMs >= state.invincibleUntilMs) {
+if (result.playerHit) {
 state.player.alive = false
 }
 }
