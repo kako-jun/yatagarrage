@@ -19,6 +19,7 @@ RED_GRACE_MS,
 trajectoryClearance,
 } from '../game/danger'
 import { GravityField} from '../game/GravityField'
+import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { TrailLayer} from '../game/Trail'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
@@ -949,7 +950,8 @@ x: input.x,
 y: input.y,
 vx: input.vx,
 vy: input.vy,
-radius: (input.size?? BULLET_DEFAULT_RADIUS) + 2,
+// 当たり判定は見た目より小さい (v9): 濃いコアの半径 = size * 0.55
+radius: bulletHitboxRadius(input.size?? BULLET_DEFAULT_RADIUS),
 alive: true,
 color: input.color?? COLORS.enemyBullet,
 size: input.size?? BULLET_DEFAULT_RADIUS,
@@ -1041,9 +1043,8 @@ for (const enemy of state.enemies) {
 this.drawFireworkShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
-g.circle(bullet.x, bullet.y, bullet.size * 2).fill({ color: bullet.color, alpha: 0.15})
-g.circle(bullet.x, bullet.y, bullet.size).fill({ color: bullet.color})
-g.circle(bullet.x, bullet.y, bullet.size * 0.45).fill({ color: 0xffffff, alpha: 0.9})
+// v9: 弾は「花火の火花」として描く (濃いコア = 当たり判定、周りは装飾)
+drawFireworkBullet(g, bullet, state.elapsedMs)
 }
 }
 

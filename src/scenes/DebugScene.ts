@@ -9,6 +9,7 @@ import {
 import { COLORS } from '../constants/colors'
 import { applyBulletBehaviors } from '../game/bulletBehaviors'
 import { GravityField } from '../game/GravityField'
+import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { TrailLayer } from '../game/Trail'
 import {
   PATTERNS,
@@ -303,7 +304,7 @@ export class DebugScene extends Container {
       y: input.y,
       vx: input.vx,
       vy: input.vy,
-      radius: (input.size ?? 4) + 2,
+      radius: bulletHitboxRadius(input.size ?? 4),
       alive: true,
       color: input.color ?? COLORS.enemyBullet,
       size: input.size ?? 4,
@@ -371,7 +372,7 @@ export class DebugScene extends Container {
     const g = this.entityGraphics
     g.clear()
     for (const bullet of this.bullets) {
-      g.circle(bullet.x, bullet.y, bullet.size).fill({ color: bullet.color })
+      drawFireworkBullet(g, bullet, this.elapsedMs)
     }
   }
 
