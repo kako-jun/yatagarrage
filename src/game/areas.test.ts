@@ -58,6 +58,31 @@ describe('areas', () => {
     }
   })
 
+  it('indexFromNumber(0) は 9 番相当に循環する (範囲ガード)', () => {
+    expect(indexFromNumber(0)).toBe(indexFromNumber(9))
+    expect(indexFromNumber(0)).toBe(2) // 表示番号 9 = 右上
+  })
+
+  it('indexFromNumber(10) は 1 番相当に循環する (範囲ガード)', () => {
+    expect(indexFromNumber(10)).toBe(indexFromNumber(1))
+    expect(indexFromNumber(10)).toBe(6) // 表示番号 1 = 左下
+  })
+
+  it('indexFromNumber は負数でも範囲内 (0..8) の index を返す (範囲ガード)', () => {
+    expect(indexFromNumber(-1)).toBe(indexFromNumber(8))
+    for (const num of [-1, -8, -9, -10, -100]) {
+      const index = indexFromNumber(num)
+      expect(index).toBeGreaterThanOrEqual(0)
+      expect(index).toBeLessThanOrEqual(8)
+    }
+  })
+
+  it('areaRect は範囲外の index を 0..8 にクランプする (範囲ガード)', () => {
+    expect(areaRect(-1)).toEqual(areaRect(0))
+    expect(areaRect(9)).toEqual(areaRect(8))
+    expect(areaRect(100)).toEqual(areaRect(8))
+  })
+
   it('数字なし・空のキーコードは null (エリアに写らない)', () => {
     expect(areaIndexFromKeyCode('')).toBeNull()
     expect(areaIndexFromKeyCode('Numpad')).toBeNull()
