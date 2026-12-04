@@ -89,7 +89,9 @@ Application
 - **キーボード**: `GameScene` 自身が `window` の `keydown` を聞き、`src/game/areas.ts` の `areaIndexFromKeyCode(code)` で `Digit1`〜`Digit9` / `Numpad1`〜`Numpad9` をエリア表示番号 (テンキー配置) として解釈して `selectArea(index)` を呼ぶ。`Input.attachKeyboard()` (矢印 + Space) は現行の GameScene では使われていない
 - **Pointer**: `src/game/Input.ts` の `Input.attachPointer(target, ...)` + `input.onAction(...)` を使う。`Input` 内部ではタップ位置が外周かどうかで action の `type` (`move` / `shoot`) を分けるが、GameScene は `type` を区別せず、タップ座標を `areaFromPoint(action.x, action.y)` でエリアに変換して `selectArea(...)` する
 
-選択されたエリアへはカラスが自動移動する (弾道との距離を最大化する経路計画 + エリア内マイクロ回避、`GameScene.selectArea` / `planPath` / `updatePlayerMovement`)。
+選択されたエリアへはカラスが自動移動する。経路計画は選択時の一度きりではない: 移動中も `areaControl.replanTransit` が現在の弾で残り経路を 150 ms ごとに再評価し、残り経路のクリアランスが 48 px を下回れば間隔を待たず即座に再計画する (定期再計画では、スコアが 24 を超えて改善する場合だけ差し替えて進路の震えを防ぐ)。さらに移動中は `areaControl.pickTransitOffset` が、弾が迫ったとき (クリアランス 96 px 未満) に追跡点へ各軸 ±56 px 以内の横オフセットを付け、カラスが弾の間を縫うように進む。到着後はエリア内マイクロ回避に移る (`GameScene.selectArea` / `planPath` / `updatePlayerMovement`)。
+
+選択フィードバックはタップした点ではなく選択したエリアに出す: `selectArea` が選択エリアの面と枠を 500 ms かけてフェードするフラッシュを立てるため、タップでもテンキーでも同じ見え方になる。
 
 Pointer のタッチ対象は `GameScene` 自身 (`eventMode='static'` + 全画面 `hitArea`)。シーンを切り替えると Container の `visible=false` で自然に非アクティブ。
 

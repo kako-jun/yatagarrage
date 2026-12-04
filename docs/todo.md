@@ -7,7 +7,7 @@
 
 ## ゲーム機能
 
-- [x] スマホ操作の再設計案 (9 エリア + FF14 風 AoE 予告) を実装 — テンキー 1〜9 / タップでエリア選択、カラスは弾を避ける経路で自動移動 + エリア内マイクロ回避、危険度は実際の弾の位置・数・接近から算出 (`src/game/areas.ts` / `src/game/danger.ts`)、赤エリアに 1 秒滞留で被弾。自由移動 + 自機ショットは廃止 (弾幕パターン・重力場はそのまま再利用)
+- [x] スマホ操作の再設計案 (9 エリア + FF14 風 AoE 予告) を実装 — テンキー 1〜9 / タップでエリア選択、カラスは弾を避ける経路で自動移動 (移動中も経路を継続再計画し、弾が迫れば追跡点を横へずらして回避) + エリア内マイクロ回避、危険度は実際の弾の位置・数・接近から算出 (`src/game/areas.ts` / `src/game/danger.ts`)、赤エリアに 1 秒滞留で被弾。自由移動 + 自機ショットは廃止 (弾幕パターン・重力場はそのまま再利用)
 - [x] 演出: 生成した写実航空写真プレート (正方形) を使う背景 — ゆっくり 360° 回転 + 中心ドリフト、SFC 風ドット化 (背景専用ポスト処理) と半透明黒オーバーレイを重ね、疑似 3D 視点移動 (真上⇔斜め、背景レイヤーのみ) も併用、L 字ニュース枠 + 字幕 + テロップ (`src/game/AerialBackground.ts` / GameScene UI)
 - [x] 旧 Phaser 版にあった Debug シーン (35 パターン個別発射 UI + 重力源 ON/OFF) を PixiJS で復元 — `src/scenes/DebugScene.ts`。タイトル右下「Debug Mode」から遷移
 - [ ] Debug シーンに重力源強度スライダ追加 (旧版にはあったが未移植)
@@ -30,7 +30,7 @@
 
 ## コード品質
 
-- [x] Vitest によるユニットテスト整備 — 181 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`)
+- [x] Vitest によるユニットテスト整備 — 197 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`)
 - [x] `firePattern` の switch 分割 — `src/game/patterns/` に `types.ts` / `helpers.ts` / `definitions.ts` / `index.ts` で展開
 - [ ] ゲームバランス定数を `src/constants/balance.ts` 等に集約
 - [ ] `src/game/patterns/definitions.ts` の `Math.random` 6 箇所を注入可能な RNG に置換 — `Pattern.fire(ctx)` の API 変更を伴うため意図的に対象外とした。次回パターン側に触る際の宿題

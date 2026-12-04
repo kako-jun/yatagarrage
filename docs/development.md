@@ -20,7 +20,7 @@ Node.js 22 以降推奨 (CI と揃える)。
 | `npm run lint:fix` | ESLint 自動修正 |
 | `npm run format` | Prettier フォーマット |
 | `npm run format:check` | Prettier チェックのみ |
-| `npm run test` | Vitest（ユニットテスト 181 件） |
+| `npm run test` | Vitest（ユニットテスト 197 件） |
 
 ## 完了判定
 

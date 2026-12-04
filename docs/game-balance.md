@@ -8,6 +8,12 @@
 |---|---|---|
 | `CROW_MOVE_SPEED` | 560 px/s | カラスのエリア間自動移動速度 (`src/scenes/GameScene.ts`) |
 | `CROW_MICRO_SPEED` | 320 px/s | エリア内マイクロ回避の移動速度 |
+| `REPLAN_INTERVAL_MS` | 150 ms | 移動中の経路再評価の間隔 (`src/game/areaControl.ts` の `replanTransit`) |
+| `REPLAN_DANGER_CLEARANCE_PX` | 48 px | 残り経路のクリアランスがこれを下回ると、間隔を待たず即座に再計画する |
+| `REPLAN_SCORE_MARGIN` | 24 | 定期再計画で経路を差し替えるために必要なスコア改善幅 (微差では差し替えない) |
+| `TRANSIT_THREAT_CLEARANCE_PX` | 96 px | 現在位置のクリアランスがこれ未満のときだけ移動中の横オフセットを付ける (`pickTransitOffset`) |
+| `TRANSIT_OFFSET_MAX_PX` | 56 px | 移動中マイクロ回避の横オフセット上限 (各軸) |
+| `SELECTION_FLASH_MS` | 500 ms | エリア選択フィードバック (選択エリアの面 + 枠フラッシュ) の表示時間 (`src/scenes/GameScene.ts`) |
 | `player.radius` | 12 px | カラスの半径 (プレイエリア端のクランプに使う) |
 
 自機の射撃は廃止されたため、連射間隔・自機弾速度・自機弾半径の定数は存在しない。移動はプレイヤーが直接操作せず、選択したエリアへの自動移動のみ。
