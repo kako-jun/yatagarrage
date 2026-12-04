@@ -9,10 +9,13 @@
 | `CROW_MOVE_SPEED` | 560 px/s | カラスのエリア間自動移動速度 (`src/scenes/GameScene.ts`) |
 | `CROW_MICRO_SPEED` | 320 px/s | エリア内マイクロ回避の移動速度 |
 | `REPLAN_INTERVAL_MS` | 150 ms | 移動中の経路再評価の間隔 (`src/game/areaControl.ts` の `replanTransit`) |
-| `REPLAN_DANGER_CLEARANCE_PX` | 48 px | 残り経路のクリアランスがこれを下回ると、間隔を待たず即座に再計画する |
+| `REPLAN_DANGER_CLEARANCE_PX` | 48 px | 残り経路のクリアランスがこれを下回ると、間隔を待たず即座に再計画する (採用は候補が現在経路より良い場合だけ) |
+| `REPLAN_DANGER_MIN_INTERVAL_MS` | 100 ms | 連続する危険時再計画の最小間隔 (危険の初回検知は即時) |
 | `REPLAN_SCORE_MARGIN` | 24 | 定期再計画で経路を差し替えるために必要なスコア改善幅 (微差では差し替えない) |
-| `TRANSIT_THREAT_CLEARANCE_PX` | 96 px | 現在位置のクリアランスがこれ未満のときだけ移動中の横オフセットを付ける (`pickTransitOffset`) |
-| `TRANSIT_OFFSET_MAX_PX` | 56 px | 移動中マイクロ回避の横オフセット上限 (各軸) |
+| `TRANSIT_THREAT_CLEARANCE_PX` | 96 px | 現在位置・追跡点のクリアランスがこれ未満のときだけ移動中の横オフセットを付ける (`pickTransitOffset`) |
+| `TRANSIT_OFFSET_MAX_PX` | 56 px | 移動中マイクロ回避の横オフセット上限 (各軸)。候補格子もこの定数から導出する |
+| `TRANSIT_OFFSET_HYSTERESIS` | 12 | 移動中オフセットの差し替えに必要なスコア改善幅 (微差では前回オフセットを維持) |
+| `TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX` | 72 px | ウェイポイントまでこの距離を切ったら横オフセットを付けず直進する (`effectiveTransitOffset`) |
 | `SELECTION_FLASH_MS` | 500 ms | エリア選択フィードバック (選択エリアの面 + 枠フラッシュ) の表示時間 (`src/scenes/GameScene.ts`) |
 | `player.radius` | 12 px | カラスの半径 (プレイエリア端のクランプに使う) |
 
