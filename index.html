@@ -14,12 +14,40 @@
         font-family: 'Hiragino Maru Gothic Pro', 'Yu Gothic', sans-serif;
         overflow: hidden;
       }
+      body {
+        display: flex;
+        flex-direction: column;
+        width: 100vw;
+        height: 100vh;
+      }
+      /* canvas は #root (フッター帯を除いた領域) に収まるよう main.ts でサイズ決定する */
       #root {
         display: flex;
         justify-content: center;
         align-items: center;
-        width: 100vw;
-        height: 100vh;
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+      }
+      /* 訪問カウンタ (左) とビルド日 (右)。canvas とは別の帯で、重ならない */
+      .footer-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex: 0 0 auto;
+        box-sizing: border-box;
+        height: 24px;
+        padding: 0 12px;
+        font-size: 12px;
+        opacity: 0.6;
+        font-variant-numeric: tabular-nums;
+      }
+      .footer-meta[hidden],
+      #visit-counter[hidden] {
+        display: none;
+      }
+      #build-version {
+        margin-left: auto;
       }
       canvas {
         display: block;
@@ -29,6 +57,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <footer class="footer-meta">
+      <span id="visit-counter" hidden><span id="visit-count"></span> views</span>
+      <span id="build-version"></span>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

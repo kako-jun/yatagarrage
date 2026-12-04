@@ -5,6 +5,7 @@ import { GameScene } from './scenes/GameScene'
 import { GameOverScene } from './scenes/GameOverScene'
 import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
+import { showVisitCounter } from './lib/visit-counter'
 import { createInitialGameState, VIEW_HEIGHT, VIEW_WIDTH } from './types/GameState'
 
 const VIEW_ASPECT = VIEW_WIDTH / VIEW_HEIGHT
@@ -26,11 +27,12 @@ async function bootstrap(): Promise<void> {
   })
   root.appendChild(app.canvas)
   const resizeCanvas = (): void => {
-    const windowAspect = window.innerWidth / window.innerHeight
+    // フッター帯を除いた #root の領域に、アスペクト比を保って収める
+    const availW = root.clientWidth
+    const availH = root.clientHeight
+    const availAspect = availW / availH
     const displayH =
-      windowAspect > VIEW_ASPECT
-        ? Math.floor(window.innerHeight)
-        : Math.floor(window.innerWidth / VIEW_ASPECT)
+      availAspect > VIEW_ASPECT ? Math.floor(availH) : Math.floor(availW / VIEW_ASPECT)
     const displayW = Math.floor(displayH * VIEW_ASPECT)
     app.renderer.resize(displayW, displayH)
     app.stage.scale.set(displayW / VIEW_WIDTH)
@@ -39,6 +41,10 @@ async function bootstrap(): Promise<void> {
   }
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
+
+  const buildVersion = document.getElementById('build-version')
+  if (buildVersion !== null) buildVersion.textContent = `v${__BUILD_DATE__}`
+  void showVisitCounter()
 
   const sceneManager = new SceneManager()
   app.stage.addChild(sceneManager.world)
