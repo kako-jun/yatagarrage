@@ -104,7 +104,8 @@ const NEWS_SUPER_CENTER_X = PLAY_AREA_CENTER_X
 
 /**
  * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
- * 文字サイズは画面高 600 に対する比率で設計した (根拠は REPORT 参照):
+ * 文字サイズは画面高 600 に対する比率で設計した (実在の放送テロップの
+ * 実測比率に基づく):
  * 上部ニュース 24px (4.0%) / 字幕 19px (3.2%) / ティッカー 17px (2.8%) /
  * L 字側帯 13〜16px (2.2〜2.7%)。
  */
@@ -537,8 +538,8 @@ if (t.text !== lines[i]) t.text = lines[i]
 const rendered = this.measureRenderedInkOffset(t)
 const applied = rendered ?? this.measureNewsInkOffset(lines[i])
 this.newsAppliedOffsets[i] = applied
-// +0.5 はラスタライズ時の半画素丸めの補償 (実測で残差が -1.0px に
-// 張り付いたため。詳細は v7 レポートの実測表を参照)
+// +0.5 はラスタライズ時の半画素丸めの補償 (実測で補正後の残差が
+// -1.0px に張り付いたため、その分を先回りして足している)
 t.x = NEWS_SUPER_CENTER_X - applied + 0.5
 t.y = 42 + i * 33
 })
@@ -572,11 +573,12 @@ t.x = NEWS_SUPER_CENTER_X - rendered + 0.5
  * する。結果は文字列単位でキャッシュされる (同じ行は 1 回だけ測る)。
  * 画素走査そのものは inkMeasure.measureWhiteInkCenterOffset に委譲する。
  */
-private renderedInkOffsetCache = new Map<string, number | null>()
+private renderedInkOffsetCache = new Map<string, number>()
 
 private measureRenderedInkOffset(t: Text): number | null {
 const key = t.text
-if (this.renderedInkOffsetCache.has(key)) return this.renderedInkOffsetCache.get(key) ?? null
+const cached = this.renderedInkOffsetCache.get(key)
+if (cached !== undefined) return cached
 let offset: number | null = null
 try {
 const source = (t as unknown as { texture?: { source?: { resource?: unknown; resolution?: number } } }).texture?.source

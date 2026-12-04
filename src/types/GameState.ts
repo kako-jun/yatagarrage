@@ -103,7 +103,7 @@ export const createInitialGameState = (): GameState => ({
   gameOver: false,
   elapsedMs: 0,
   player: {
-    x: (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2,
+    x: PLAY_AREA_CENTER_X,
     y: PLAY_AREA_BOTTOM - 50,
     vx: 0,
     vy: 0,

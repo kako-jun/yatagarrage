@@ -78,6 +78,8 @@ export class AerialBackground {
     img.onload = () => {
       this.plateImage = img
     }
+    // 読み込み失敗時は暗い単色のまま劣化させる (未処理のエラーを出さない)
+    img.onerror = () => {}
     img.src = plateUrl
 
     // --- 視差レイヤー: 靄 ---
@@ -89,10 +91,13 @@ export class AerialBackground {
     this.haze.alpha = 0
     this.haze.position.set(CENTER_X, CENTER_Y)
     this.container.addChild(this.haze)
-    void Assets.load<Texture>(hazeUrl).then((haze) => {
-      this.haze.texture = haze
-      this.haze.alpha = 0.32
-    })
+    void Assets.load<Texture>(hazeUrl)
+      .then((haze) => {
+        this.haze.texture = haze
+        this.haze.alpha = 0.32
+      })
+      // 読み込み失敗時は靄なしのまま劣化させる (未処理 rejection を出さない)
+      .catch(() => {})
 
     // --- 半透明黒オーバーレイ (背景の前面・ゲーム要素の背面) ---
     const dark = new Graphics()
