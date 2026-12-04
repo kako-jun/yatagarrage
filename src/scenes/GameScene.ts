@@ -864,7 +864,8 @@ x: input.x,
 y: input.y,
 vx: input.vx,
 vy: input.vy,
-// 当たり判定は見た目より小さい (v9): 濃いコアの半径 = size * 0.55
+// 見た目のコア半径 (v9): size * 0.55。実際の被弾判定はエリア滞留
+// 方式で、この値は描画 (濃いコア) にのみ使う
 radius: bulletHitboxRadius(input.size?? BULLET_DEFAULT_RADIUS),
 alive: true,
 color: input.color?? COLORS.enemyBullet,
@@ -957,7 +958,7 @@ for (const enemy of state.enemies) {
 this.drawFireworkShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
-// v9: 弾は「花火の火花」として描く (濃いコア = 当たり判定、周りは装飾)
+// v9: 弾は「花火の火花」として描く (濃いコア = 判定相当の見せ方、周りは装飾)
 drawFireworkBullet(g, bullet, state.elapsedMs)
 }
 }

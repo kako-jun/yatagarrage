@@ -5,16 +5,18 @@ import type { Bullet } from '../types/GameState'
  * 花火の弾の見た目と当たり判定 (v9)。
  *
  * 見た目: ただの光る円ではなく「飛んでいる花火の火花」として描く。
- * - 中心の濃いコア (色つき・不透明) + 白熱の芯 … ここが当たり判定そのもの
+ * - 中心の濃いコア (色つき・不透明) + 白熱の芯 … 判定相当として見せる部分
  * - その外側はすべて装飾: 柔らかいハロー、十字に伸びる火花の線 (星)、
- *   周りを回る小さな子火花、瞬き (明滅)。装飾に触れても当たらない
+ *   周りを回る小さな子火花、瞬き (明滅)
  *
- * 当たり判定: bullet.radius はこのモジュールの bulletHitboxRadius で
- * 決める。見た目の本体半径 (size) の 0.55 倍で、外側のグロー (size*2)
- * と比べると約 0.28 倍。弾幕の作法通り「殺しに来るのは明るい芯だけ、
- * 周りの光は安全」にする。
- * 危険度計算 (danger.ts) は弾の位置と速度だけを使うため、この変更の
- * 影響は受けない。弾の軌道・速度・パターン定義も変更しない。
+ * bullet.radius はこのモジュールの bulletHitboxRadius で決める
+ * 「見た目のコア半径」であり、見た目の本体半径 (size) の 0.55 倍、
+ * 外側のグロー (size*2) と比べると約 0.28 倍。弾幕の作法通り
+ * 「危ないのは明るい芯だけ、周りの光は安全」という見せ方にするための
+ * 描画専用の値で、実際の被弾判定には使われない。被弾はエリア単位の
+ * 滞留で決まる (danger.ts / GameScene.updateDanger)。危険度計算は
+ * 弾の位置と速度だけを使うため、この値の影響は受けない。弾の軌道・
+ * 速度・パターン定義も変更しない。
  */
 export const BULLET_HITBOX_RATIO = 0.55
 
@@ -55,8 +57,9 @@ export function drawFireworkBullet(g: Graphics, bullet: Bullet, elapsedMs: numbe
   // 本体: 色のついた半透明の殻 (コアとハローの中間)
   g.circle(x, y, size).fill({ color, alpha: 0.85 })
 
-  // 濃いコア = 当たり判定 (bullet.radius と一致させる): 不透明の色コア
+  // 濃いコア = 判定相当として見せる部分 (bullet.radius): 不透明の色コア
   // + 白熱の芯。ここだけが「当たる場所」として読める明るさと密度にする
+  // (実際の被弾判定はエリア滞留方式で、この半径は描画にのみ使う)
   g.circle(x, y, bullet.radius).fill({ color, alpha: 1 })
   g.circle(x, y, bullet.radius * 0.55).fill({ color: 0xffffff, alpha: 0.95 })
 }

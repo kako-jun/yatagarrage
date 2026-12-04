@@ -23,7 +23,7 @@
 | `ENEMY_SPAWN_INTERVAL_MS` | 1000 ms | 敵スポーン間隔 |
 | `ENEMY_FALL_SPEED_MIN/MAX` | 100-200 px/s | 落下速度のランダム範囲 |
 | `ENEMY_FIRE_INTERVAL_MIN/MAX` | 800-1500 ms | 射撃間隔のランダム範囲 |
-| `ENEMY_RADIUS` | 15 px | 円判定半径 |
+| `ENEMY_RADIUS` | 15 px | 花火玉の描画半径 (被弾判定には使わない) |
 | 初回射撃遅延 | 1500 ms | スポーン後、初発までの猶予 |
 
 ## 弾
@@ -32,7 +32,7 @@
 |---|---|---|
 | `BULLET_DEFAULT_LIFESPAN_MS` | 6000 ms | 弾が消えるまでの最大時間 |
 | `BULLET_DEFAULT_RADIUS` | 4 | デフォルト描画サイズ (`size`) |
-| 当たり判定半径 | `size * 0.55` | `bulletVisual.bulletHitboxRadius(size)`。見た目の本体半径 (`size`) より小さく、花火風描画の濃いコアが相当する |
+| 見た目のコア半径 | `size * 0.55` | `bulletVisual.bulletHitboxRadius(size)`。見た目の本体半径 (`size`) より小さく、花火風描画の濃いコアの半径。判定相当として見せる大きさで、実際の被弾判定には使われない (被弾はエリア滞留方式) |
 | 弾基本速度 | 200 px/s | パターン側で乗数調整可 |
 | `TWO_STAGE_AIM_SPEED` | 250 px/s | 二段階弾 (Pattern #19) が後半でプレイヤー狙いに切替えるときの速度 |
 
