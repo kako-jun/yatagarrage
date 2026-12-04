@@ -31,7 +31,7 @@
 
 ## コード品質
 
-- [x] Vitest によるユニットテスト整備 — 221 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`, `lib/visit-counter`)
+- [x] Vitest によるユニットテスト整備 — 230 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/spawnGuard`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`, `lib/visit-counter`)
 - [x] `firePattern` の switch 分割 — `src/game/patterns/` に `types.ts` / `helpers.ts` / `definitions.ts` / `index.ts` で展開
 - [ ] ゲームバランス定数を `src/constants/balance.ts` 等に集約
 - [ ] `src/game/patterns/definitions.ts` の `Math.random` 6 箇所を注入可能な RNG に置換 — `Pattern.fire(ctx)` の API 変更を伴うため意図的に対象外とした。次回パターン側に触る際の宿題

@@ -52,6 +52,16 @@ Application
 
 `src/game/collision.ts` の `overlapsCircle` (円距離、sum of radii 境界 inclusive) はユーティリティとして残っているが、現行の GameScene の被弾判定には使われていない。同ファイルの `clamp` はプレイヤー位置のプレイエリア内固定に使う。
 
+## 安全エリア保証 (詰み防止)
+
+危険度は実弾から算出されるため、弾幕が重なると 9 エリア全部が同時に赤くなり、どこへ逃げても被弾する「詰み」が起こりうる (実測: 対策なしでは開始 7〜9 秒で頻発)。少なくとも 1 エリアは常に安全に残すことを、`src/game/spawnGuard.ts` の `SpawnGuard` がスポーン側で担保する。危険度の算出・表示自体には一切手を入れない (実在する弾からのみ算出される)。
+
+- **スポーン時ガード** (`wouldBlanketAllAreas`): 敵弾のスポーン (唯一の経路 `GameScene.spawnEnemyBullet`、遅延スポーンも含む) のたびに、候補弾を加えた状態で今後 3000 ms の弾道を先読みし (重力・弾ビヘイビア・敵の落下を本物と同じ規則で進める)、全 9 エリア同時危険になる瞬間があるならその弾はスポーンしない。判定閾値には安全マージン `SPAWN_GUARD_MARGIN` = 1.65 を引いて使う (先読みと実軌道のずれ対策)
+- **敵スポーン位置の統制** (`enemySpawnOk`): 敵本体だけの危険度寄与が重なると弾では救えなくなるため、敵のスポーン位置は「敵だけの寄与が上限 `ENEMY_ONLY_DANGER_LIMIT` = 1.85 以上になるエリアが出ない」位置に限る (最大 8 回引き直し、全滅ならその回のスポーンを見送る)。敵の落下は等速直線なのでこの予測は正確
+- **セーフティネット** (`planFizzle`): スポーン時ガードをすり抜けて「既存弾だけで詰みが確定する」状態が迫った場合のみ (重力スリングショット等で 0.5 秒超の先読みがずれるケース)、`GameScene.updateSafetyNet()` が予測し、最も安全なエリアへ寄与している弾を「不発」として消す。実在する弾が減るので危険度表示は正直なまま。二段構成: 長期 (50 ms 間隔で 1200 ms 先まで) と短期 (毎フレーム 50 ms 先まで。数フレーム先なら予測がほぼ正確で、閾値ちょうどで 1 フレームだけ発生する詰みのフリッカーを完成直前に捉える)
+
+先読みの刻みは 60fps の 1 フレームに合わせる。`bulletBehaviors` の旋回が「1 呼び出しあたり」の角度で設計されているためで、刻みを変えると予測軌道が実軌道からずれる。
+
 ## 弾幕パターン
 
 `src/game/patterns/` ディレクトリ構成:
@@ -87,7 +97,7 @@ Application
 入力は「安全エリアの選択」だけに一本化されている。自機の自由移動と射撃はない。
 
 - **キーボード**: `GameScene` 自身が `window` の `keydown` を聞き、`src/game/areas.ts` の `areaIndexFromKeyCode(code)` で `Digit1`〜`Digit9` / `Numpad1`〜`Numpad9` をエリア表示番号 (テンキー配置) として解釈して `selectArea(index)` を呼ぶ。`Input.attachKeyboard()` (矢印 + Space) は現行の GameScene では使われていない
-- **Pointer**: `src/game/Input.ts` の `Input.attachPointer(target, ...)` + `input.onAction(...)` を使う。`Input` 内部ではタップ位置が外周かどうかで action の `type` (`move` / `shoot`) を分けるが、GameScene は `type` を区別せず、タップ座標を `areaFromPoint(action.x, action.y)` でエリアに変換して `selectArea(...)` する
+- **Pointer**: `src/game/Input.ts` の `Input.attachPointer(target, ...)` + `input.onAction(...)` を使う。`Input` 内部ではタップ位置が外周かどうかで action の `type` (`move` / `shoot`) を分けるが、GameScene は `type` を区別せず、タップ座標を `areaFromPoint(action.x, action.y)` でエリアに変換して `selectArea(...)` する。座標は必ず `event.getLocalPosition(target)` でゲーム座標 (800×600) に変換してから使う。`event.global` はレンダラの画面座標 (表示ピクセル) であり、`main.ts` がステージを表示サイズに合わせてスケールしているため、そのまま使うと 800×600 以外の画面でタップしたエリアと違うエリアが選ばれる (Issue #16 で修正)
 
 選択されたエリアへはカラスが自動移動する。経路計画は選択時の一度きりではない: 移動中も `areaControl.replanTransit` が現在の弾で残り経路を 150 ms ごとに再評価し、残り経路のクリアランスが 48 px を下回れば間隔を待たず即座に再計画する (危険時再計画は連続 100 ms の最小間隔付きで、初回検知は即時。採用は候補が現在経路より良い場合だけ。定期再計画では、スコアが 24 を超えて改善する場合だけ差し替えて進路の震えを防ぐ)。さらに移動中は `areaControl.pickTransitOffset` が、弾が迫ったとき (現在位置・追跡点のクリアランス 96 px 未満) に追跡点へ各軸 ±56 px 以内の横オフセットを付け (評価は現在位置と追跡点の両方、前回オフセットへのヒステリシス付き)、カラスが弾の間を縫うように進む。到着後はエリア内マイクロ回避に移る (`GameScene.selectArea` / `planPath` / `updatePlayerMovement`)。
 
