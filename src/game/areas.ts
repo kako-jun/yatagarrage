@@ -19,10 +19,11 @@ export type AreaRect = { x: number; y: number; width: number; height: number }
 export const areaWidth = (): number => (PLAY_AREA_RIGHT - PLAY_AREA_LEFT) / AREA_COLS
 export const areaHeight = (): number => (PLAY_AREA_BOTTOM - PLAY_AREA_TOP) / AREA_ROWS
 
-/** index (0=左上, row-major) → 矩形 */
+/** index (0=左上, row-major) → 矩形。範囲外の index は 0..8 にクランプする (全域関数) */
 export function areaRect(index: number): AreaRect {
-  const col = index % AREA_COLS
-  const row = Math.floor(index / AREA_COLS)
+  const clamped = Math.min(AREA_COUNT - 1, Math.max(0, Math.trunc(index)))
+  const col = clamped % AREA_COLS
+  const row = Math.floor(clamped / AREA_COLS)
   return {
     x: PLAY_AREA_LEFT + col * areaWidth(),
     y: PLAY_AREA_TOP + row * areaHeight(),
@@ -44,10 +45,11 @@ export function areaNumber(index: number): number {
   return (AREA_ROWS - 1 - row) * AREA_COLS + col + 1
 }
 
-/** 表示番号 (1..9) → index */
+/** 表示番号 (1..9) → index。範囲外の整数は 1..9 の循環として正規化する (全域関数) */
 export function indexFromNumber(num: number): number {
-  const row = AREA_ROWS - 1 - Math.floor((num - 1) / AREA_COLS)
-  const col = (num - 1) % AREA_COLS
+  const normalized = (((Math.trunc(num) - 1) % AREA_COUNT) + AREA_COUNT) % AREA_COUNT + 1
+  const row = AREA_ROWS - 1 - Math.floor((normalized - 1) / AREA_COLS)
+  const col = (normalized - 1) % AREA_COLS
   return row * AREA_COLS + col
 }
 
