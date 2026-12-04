@@ -120,7 +120,9 @@ private entityGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
-private newsText!: Text
+private newsLineTexts: Text[] = []
+private newsInkOffsetCache = new Map<string, number>()
+private newsAppliedOffsets: number[] = []
 private captionBand!: Graphics
 private captionText!: Text
 private tickerText!: Text
@@ -497,24 +499,12 @@ tickerContainer.addChild(this.tickerText)
 
 // 上部ニュース (v2 の緊急字幕の器を継承し、v4 で文体をニュースに統一):
 // 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず、可読性は太字の
-// 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)
-this.newsText = new Text({
-text: '',
-style: {
-fontFamily: NEWS_FONT_FAMILY,
-fontSize: 24,
-fill: 0xffffff,
-fontWeight: 'bold',
-align: 'center',
-lineHeight: 33,
-stroke: { color: 0x000000, width: 5, join: 'round'},
-dropShadow: { color: 0x000000, blur: 4, distance: 2, angle: Math.PI / 2, alpha: 0.85},
-},
-})
-this.newsText.anchor.set(0.5, 0)
-this.newsText.x = VIEW_WIDTH / 2
-this.newsText.y = 42
-this.uiLayer.addChild(this.newsText)
+// 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)。
+// v7: 行ごとに Text を分け、各行の「インク (実際に塗られる字形) の中心」が
+// 画面中央 (VIEW_WIDTH / 2) に来るよう光学センタリングする。従来は複数行
+// Text の送り幅 (advance) 中心で揃えていたため、字形のインク中心が最大で
+// 約 1.5px 左に寄って見えた。実測と補正方法は setNewsSuper /
+// measureNewsInkOffset を参照。
 
 // 音声字幕 (v4): 実況・解説の発話は字幕放送の流儀で、映像領域の下部に
 // 黒帯 + 白文字 (話者が替われば黄色) で出す。上部ニュースとは別系統
@@ -584,6 +574,170 @@ if (!this.state) return
 this.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 }
 
+/**
+ * 上部ニュース (スーパー) を行単位で表示する (v7)。
+ * 各行を独立した Text にし、行ごとに「インク中心」が画面中央へ来るよう
+ * x を補正する (光学センタリング)。行送りは従来と同じ 33px、開始 y も
+ * 従来と同じ 42px で、他の要素 (L 字・字幕・ティッカー) は動かさない。
+ */
+private setNewsSuper(text: string): void {
+const lines = text.split('\n')
+while (this.newsLineTexts.length < lines.length) {
+const t = new Text({
+text: '',
+style: {
+fontFamily: NEWS_FONT_FAMILY,
+fontSize: 24,
+fill: 0xffffff,
+fontWeight: 'bold',
+stroke: { color: 0x000000, width: 5, join: 'round'},
+dropShadow: { color: 0x000000, blur: 4, distance: 2, angle: Math.PI / 2, alpha: 0.85},
+},
+})
+t.anchor.set(0.5, 0)
+this.uiLayer.addChild(t)
+this.newsLineTexts.push(t)
+}
+this.newsLineTexts.forEach((t, i) => {
+if (i >= lines.length) {
+t.visible = false
+return
+}
+t.visible = true
+if (t.text !== lines[i]) t.text = lines[i]
+const rendered = this.measureRenderedInkOffset(t)
+const applied = rendered ?? this.measureNewsInkOffset(lines[i])
+this.newsAppliedOffsets[i] = applied
+// +0.5 はラスタライズ時の半画素丸めの補償 (実測で残差が -1.0px に
+// 張り付いたため。詳細は v7 レポートの実測表を参照)
+t.x = VIEW_WIDTH / 2 - applied + 0.5
+t.y = 42 + i * 33
+})
+}
+
+/**
+ * テクスチャ生成後にだけ測れる実描画インク中心で、スーパーの x を
+ * 後追いで精密化する (毎フレーム呼ばれるが、測定は文字列ごとに 1 回
+ * だけ走り、補正値が変わらなければ何もしない)。
+ * setNewsSuper の時点では Text のテクスチャがまだ無いことがあるため、
+ * その場合は文字列ベースの測定で仮置きし、こちらで確定させる。
+ */
+private refineNewsCentering(): void {
+this.newsLineTexts.forEach((t, i) => {
+if (!t.visible || !t.text) return
+const rendered = this.measureRenderedInkOffset(t)
+if (rendered === null) return
+if (this.newsAppliedOffsets[i] !== rendered) {
+this.newsAppliedOffsets[i] = rendered
+t.x = VIEW_WIDTH / 2 - rendered + 0.5
+}
+})
+}
+
+/**
+ * Pixi が実際に描画した Text のテクスチャを走査し、白インク (字形の
+ * 塗り) の bounding box 中心がテクスチャ中心から何 px ずれているかを
+ * ローカル座標で返す。縁取り・影・テクスチャのパディングなど描画側の
+ * 事情をすべて含んだ実測値になる。テクスチャへアクセスできない環境
+ * では null を返し、呼び出し側は文字列ベースの測定にフォールバック
+ * する。結果は文字列単位でキャッシュされる (同じ行は 1 回だけ測る)。
+ */
+private renderedInkOffsetCache = new Map<string, number | null>()
+
+private measureRenderedInkOffset(t: Text): number | null {
+const key = t.text
+if (this.renderedInkOffsetCache.has(key)) return this.renderedInkOffsetCache.get(key) ?? null
+let offset: number | null = null
+try {
+const source = (t.texture as unknown as { source?: { resource?: unknown; resolution?: number } } | undefined)?.source
+const resource = source?.resource as HTMLCanvasElement | undefined
+if (resource && typeof resource.getContext === 'function' && resource.width > 0) {
+const w = resource.width
+const h = resource.height
+const cv = document.createElement('canvas')
+cv.width = w
+cv.height = h
+const ctx = cv.getContext('2d', { willReadFrequently: true })
+if (ctx) {
+ctx.drawImage(resource, 0, 0)
+const data = ctx.getImageData(0, 0, w, h).data
+let minX = Infinity
+let maxX = -Infinity
+for (let y = 0; y < h; y++) {
+for (let x = 0; x < w; x++) {
+const idx = (y * w + x) * 4
+// 白文字の塗りだけを数える (縁取りと影は黒なので混ざらない)
+if (data[idx + 3] > 10 && data[idx] > 230 && data[idx + 1] > 230 && data[idx + 2] > 230) {
+if (x < minX) minX = x
+if (x > maxX) maxX = x
+}
+}
+}
+if (maxX >= minX) {
+const resolution = source?.resolution ?? 1
+offset = ((minX + maxX) / 2 - w / 2) / resolution
+}
+}
+}
+} catch {
+offset = null
+}
+// null (未生成テクスチャ等) はキャッシュしない。生成後に再測定する。
+if (offset !== null) this.renderedInkOffsetCache.set(key, offset)
+return offset
+}
+
+/**
+ * 1 行の文字列について、送り幅 (advance) の中心に対するインク (字形の
+ * 実際に塗られる部分) の中心のずれを px で返す。Canvas 2D で同じ
+ * フォント・太さ・サイズで描いて alpha を走査し、インクの bounding box
+ * 中心と advance 中心の差を測る。結果は文字列ごとにキャッシュする。
+ * 測定できない環境では 0 (従来の advance センタリング) にフォールバック。
+ */
+private measureNewsInkOffset(line: string): number {
+const cached = this.newsInkOffsetCache.get(line)
+if (cached !== undefined) return cached
+let offset = 0
+try {
+const font = `bold 24px ${NEWS_FONT_FAMILY}`
+const measureCtx = document.createElement('canvas').getContext('2d')
+if (measureCtx) {
+measureCtx.font = font
+const advance = measureCtx.measureText(line).width
+const pad = 24
+const cv = document.createElement('canvas')
+cv.width = Math.ceil(advance) + pad * 2
+cv.height = 56
+const ctx = cv.getContext('2d', { willReadFrequently: true })
+if (ctx && advance > 0) {
+ctx.font = font
+ctx.textAlign = 'left'
+ctx.textBaseline = 'middle'
+ctx.fillStyle = '#ffffff'
+ctx.fillText(line, pad, cv.height / 2)
+const data = ctx.getImageData(0, 0, cv.width, cv.height).data
+let minX = Infinity
+let maxX = -Infinity
+for (let y = 0; y < cv.height; y++) {
+for (let x = 0; x < cv.width; x++) {
+if (data[(y * cv.width + x) * 4 + 3] > 10) {
+if (x < minX) minX = x
+if (x > maxX) maxX = x
+}
+}
+}
+if (maxX >= minX) {
+offset = (minX + maxX) / 2 - pad - advance / 2
+}
+}
+}
+} catch {
+offset = 0
+}
+this.newsInkOffsetCache.set(line, offset)
+return offset
+}
+
 private updateNewsAndCaptions(): void {
 if (!this.state) return
 const now = this.state.elapsedMs
@@ -598,8 +752,9 @@ text = NEWS_ITEMS[Math.floor(now / 6000) % NEWS_ITEMS.length]
 }
 if (text!== this.newsShown) {
 this.newsShown = text
-this.newsText.text = text
+this.setNewsSuper(text)
 }
+this.refineNewsCentering()
 
 // ティッカー: 経過時間からオフセットを決め、1 セット分で循環させる
 if (this.tickerCopyWidth > 0) {
