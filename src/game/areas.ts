@@ -19,9 +19,13 @@ export type AreaRect = { x: number; y: number; width: number; height: number }
 export const areaWidth = (): number => (PLAY_AREA_RIGHT - PLAY_AREA_LEFT) / AREA_COLS
 export const areaHeight = (): number => (PLAY_AREA_BOTTOM - PLAY_AREA_TOP) / AREA_ROWS
 
-/** index (0=左上, row-major) → 矩形。範囲外の index は 0..8 にクランプする (全域関数) */
+/**
+ * index (0=左上, row-major) → 矩形。範囲外の index は 0..8 にクランプする (全域関数)。
+ * 非有限値 (NaN / ±Infinity) は index 0 として扱い、NaN の矩形を返さない
+ */
 export function areaRect(index: number): AreaRect {
-  const clamped = Math.min(AREA_COUNT - 1, Math.max(0, Math.trunc(index)))
+  const safeIndex = Number.isFinite(index) ? index : 0
+  const clamped = Math.min(AREA_COUNT - 1, Math.max(0, Math.trunc(safeIndex)))
   const col = clamped % AREA_COLS
   const row = Math.floor(clamped / AREA_COLS)
   return {
@@ -38,16 +42,24 @@ export function areaCenter(index: number): { x: number; y: number } {
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
 }
 
-/** index → 表示番号 (テンキー配置: 上段 7 8 9 / 中段 4 5 6 / 下段 1 2 3) */
+/**
+ * index → 表示番号 (テンキー配置: 上段 7 8 9 / 中段 4 5 6 / 下段 1 2 3)。
+ * 非有限値 (NaN / ±Infinity) は index 0 として扱い、NaN を返さない
+ */
 export function areaNumber(index: number): number {
-  const col = index % AREA_COLS
-  const row = Math.floor(index / AREA_COLS)
+  const safeIndex = Number.isFinite(index) ? index : 0
+  const col = safeIndex % AREA_COLS
+  const row = Math.floor(safeIndex / AREA_COLS)
   return (AREA_ROWS - 1 - row) * AREA_COLS + col + 1
 }
 
-/** 表示番号 (1..9) → index。範囲外の整数は 1..9 の循環として正規化する (全域関数) */
+/**
+ * 表示番号 (1..9) → index。範囲外の整数は 1..9 の循環として正規化する (全域関数)。
+ * 非有限値 (NaN / ±Infinity) は表示番号 1 として扱い、NaN を返さない
+ */
 export function indexFromNumber(num: number): number {
-  const normalized = (((Math.trunc(num) - 1) % AREA_COUNT) + AREA_COUNT) % AREA_COUNT + 1
+  const safeNum = Number.isFinite(num) ? num : 1
+  const normalized = (((Math.trunc(safeNum) - 1) % AREA_COUNT) + AREA_COUNT) % AREA_COUNT + 1
   const row = AREA_ROWS - 1 - Math.floor((normalized - 1) / AREA_COLS)
   const col = (normalized - 1) % AREA_COLS
   return row * AREA_COLS + col
