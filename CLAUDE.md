@@ -30,7 +30,7 @@ src/
 ├── assets/                 # 生成した航空写真プレート等の画像素材
 └── game/                   # GravityField / Input / Trail / patterns/
                             # areas (9エリア幾何) / danger (危険度算出) / spawnGuard (安全エリア保証) / AerialBackground (背景プレート)
-                            # bulletVisual (花火弾の描画) / inkMeasure (スーパーのインク測定)
+                            # bulletVisual (花火弾の描画) / fizzleEffect (不発フィードバック描画) / inkMeasure (スーパーのインク測定)
 ```
 
 詳細は [docs/architecture.md](./docs/architecture.md) を参照。
