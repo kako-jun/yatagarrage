@@ -120,7 +120,6 @@ private entityGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
-private stageText!: Text
 private newsText!: Text
 private captionBand!: Graphics
 private captionText!: Text
@@ -424,30 +423,34 @@ this.uiLayer.addChild(leftBar)
 
 const liveText = new Text({
 text: 'LIVE',
-style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 14, fill: 0xffffff, fontWeight: 'bold'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 18, fill: 0xffffff, fontWeight: 'bold'},
 })
 liveText.anchor.set(0.5)
 liveText.x = PLAY_AREA_LEFT / 2
 liveText.y = 28
 this.uiLayer.addChild(liveText)
 
+// 左帯の見出し (v5): 実際の放送の L 字画面を実測して決めた。
+// NHK の L 字 (2021 年・2024 年の特設ニュース実フレーム) では、左帯の
+// 縦書き見出しは 1 項目だけを画面高の約 5.5〜6.3% (字送り) で流す。
+// 600px では 33〜38px 相当になるため、36px / 字送り 38px にした。
+// 実放送に倣い、帯には小さい項目を積まず見出し 1 本に絞る
+// (旧来の小さい STAGE 縦書きは廃止した)。
 const vertical = new Text({
-text: '花\n火\n大\n会',
-style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 16, fill: 0xcfe0ff, align: 'center'},
+text: '花\n火\n大\n会\n打\nち\n上\nげ\n実\n施\n中',
+style: {
+fontFamily: NEWS_FONT_FAMILY,
+fontSize: 36,
+fill: 0xffffff,
+fontWeight: 'bold',
+align: 'center',
+lineHeight: 38,
+},
 })
 vertical.anchor.set(0.5, 0)
 vertical.x = PLAY_AREA_LEFT / 2
-vertical.y = 76
+vertical.y = 70
 this.uiLayer.addChild(vertical)
-
-this.stageText = new Text({
-text: 'S\nT\nA\nG\nE\n\n1',
-style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 13, fill: 0x8fa8d8, align: 'center'},
-})
-this.stageText.anchor.set(0.5)
-this.stageText.x = PLAY_AREA_LEFT / 2
-this.stageText.y = 400
-this.uiLayer.addChild(this.stageText)
 
 const bottomBar = new Graphics()
 bottomBar
