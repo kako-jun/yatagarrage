@@ -133,3 +133,114 @@ describe('Input pointer', () => {
     expect(actions[1].type).toBe('shoot')
   })
 })
+
+describe('Input pointer 追加観点 (IN-02..IN-07)', () => {
+  const setup = (viewWidth = 800, viewHeight = 600, edgeThreshold?: number) => {
+    const input = new Input()
+    const target = new Container()
+    if (edgeThreshold === undefined) {
+      input.attachPointer(target, viewWidth, viewHeight)
+    } else {
+      input.attachPointer(target, viewWidth, viewHeight, edgeThreshold)
+    }
+    const actions: PointerAction[] = []
+    input.onAction(a => actions.push(a))
+    return { input, target, actions }
+  }
+  const fireAt = (target: Container, x: number, y: number) => {
+    target.emit('pointerdown', {
+      global: new Point(0, 0),
+      getLocalPosition: () => new Point(x, y),
+    } as never)
+  }
+
+  it('IN-02: getLocalPosition には attachPointer に渡した target そのものが渡される', () => {
+    const input = new Input()
+    const target = new Container()
+    const other = new Container()
+    input.attachPointer(target, 800, 600)
+    const actions: PointerAction[] = []
+    input.onAction(a => actions.push(a))
+    const seen: unknown[] = []
+    target.emit('pointerdown', {
+      global: new Point(0, 0),
+      getLocalPosition: (t: unknown) => {
+        seen.push(t)
+        return new Point(430, 280)
+      },
+    } as never)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toBe(target)
+    expect(seen[0]).not.toBe(other)
+    expect(actions).toHaveLength(1)
+  })
+
+  it('IN-03: 変換は target の実変換 (toLocal) を通る — スケール・平行移動されたステージでも正しいゲーム座標になる', () => {
+    const input = new Input()
+    const target = new Container()
+    target.position.set(100, 50)
+    target.scale.set(2, 2)
+    input.attachPointer(target, 800, 600)
+    const actions: PointerAction[] = []
+    input.onAction(a => actions.push(a))
+    // 画面座標 (300, 250) はステージ変換を通すとゲーム座標 (100, 100) になる
+    const globalPoint = new Point(300, 250)
+    target.emit('pointerdown', {
+      global: globalPoint,
+      getLocalPosition: (t: Container) => t.toLocal(globalPoint),
+    } as never)
+    expect(actions).toHaveLength(1)
+    expect(actions[0].x).toBeCloseTo(100)
+    expect(actions[0].y).toBeCloseTo(100)
+  })
+
+  it('IN-04/IN-05: エッジ境界ちょうど (x=100/700, y=100/500) は move、僅かに外側と画面の四隅は shoot、中央は move', () => {
+    const { target, actions } = setup()
+    const cases: { x: number; y: number; type: 'move' | 'shoot' }[] = [
+      // 境界ちょうどは厳密不等号により内側 (move)
+      { x: 100, y: 300, type: 'move' },
+      { x: 700, y: 300, type: 'move' },
+      { x: 300, y: 100, type: 'move' },
+      { x: 300, y: 500, type: 'move' },
+      // 僅かに外側は shoot
+      { x: 99.9, y: 300, type: 'shoot' },
+      { x: 700.1, y: 300, type: 'shoot' },
+      { x: 300, y: 99.9, type: 'shoot' },
+      { x: 300, y: 500.1, type: 'shoot' },
+      // 画面の四隅は shoot
+      { x: 0, y: 0, type: 'shoot' },
+      { x: 800, y: 0, type: 'shoot' },
+      { x: 0, y: 600, type: 'shoot' },
+      { x: 800, y: 600, type: 'shoot' },
+      // 中央は move
+      { x: 430, y: 300, type: 'move' },
+    ]
+    for (const c of cases) fireAt(target, c.x, c.y)
+    expect(actions.map(a => a.type)).toEqual(cases.map(c => c.type))
+    expect(actions.map(a => [a.x, a.y])).toEqual(cases.map(c => [c.x, c.y]))
+  })
+
+  it('IN-06: カスタムの viewWidth/viewHeight/edgeThreshold で分類される', () => {
+    const { target, actions } = setup(400, 300, 50)
+    fireAt(target, 75, 150) // 既定閾値 100 なら shoot だが、カスタム閾値 50 では内側
+    fireAt(target, 40, 150) // x < 50 で shoot
+    fireAt(target, 360, 150) // x > 400-50 で shoot
+    fireAt(target, 200, 260) // y > 300-50 で shoot
+    expect(actions.map(a => a.type)).toEqual(['move', 'shoot', 'shoot', 'shoot'])
+  })
+
+  it('IN-07: プレイエリア外のローカル座標 (負値・画面超過) でも Input は shoot をそのまま emit する (拒否は GameScene の責務)', () => {
+    const { target, actions } = setup()
+    fireAt(target, -50, 300)
+    fireAt(target, 900, 300)
+    fireAt(target, 430, -5)
+    fireAt(target, 430, 650)
+    expect(actions.map(a => a.type)).toEqual(['shoot', 'shoot', 'shoot', 'shoot'])
+    expect(actions.map(a => [a.x, a.y])).toEqual([
+      [-50, 300],
+      [900, 300],
+      [430, -5],
+      [430, 650],
+    ])
+  })
+})

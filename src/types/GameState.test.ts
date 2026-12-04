@@ -5,6 +5,7 @@ import {
   PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
   PLAY_AREA_RIGHT,
+  TWO_STAGE_AIM_SPEED,
   VIEW_HEIGHT,
   VIEW_WIDTH,
 } from './GameState'
@@ -66,5 +67,11 @@ describe('view constants', () => {
   it('PLAY_AREA_CENTER_X is not the whole-view center (400)', () => {
     // ニューススーパーは画面全体ではなく映像エリアの中央に置く
     expect(PLAY_AREA_CENTER_X).not.toBe(VIEW_WIDTH / 2)
+  })
+})
+
+describe('REG-04: two-stage aim speed constant', () => {
+  it('TWO_STAGE_AIM_SPEED is 250', () => {
+    expect(TWO_STAGE_AIM_SPEED).toBe(250)
   })
 })
