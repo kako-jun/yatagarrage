@@ -15,6 +15,7 @@
 - [ ] ステージシステム (現状は 1 ステージ永続スポーン)
 - [ ] スコア永続化 (Nostalgic Counter or 専用ランキング)
 - [ ] スマホ向けレスポンシブ (現状 800×600 固定)
+- [x] フッターに訪問カウンタ (左) とビルド日 (右) — 詳細は README「フッター」。canvas は 24px のフッター帯を除いた領域に収める (高さ制約時は canvas が最大 24px 縮む)
 
 ## 演出 / 世界観
 
@@ -30,7 +31,7 @@
 
 ## コード品質
 
-- [x] Vitest によるユニットテスト整備 — 213 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`)
+- [x] Vitest によるユニットテスト整備 — 221 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`, `lib/visit-counter`)
 - [x] `firePattern` の switch 分割 — `src/game/patterns/` に `types.ts` / `helpers.ts` / `definitions.ts` / `index.ts` で展開
 - [ ] ゲームバランス定数を `src/constants/balance.ts` 等に集約
 - [ ] `src/game/patterns/definitions.ts` の `Math.random` 6 箇所を注入可能な RNG に置換 — `Pattern.fire(ctx)` の API 変更を伴うため意図的に対象外とした。次回パターン側に触る際の宿題
