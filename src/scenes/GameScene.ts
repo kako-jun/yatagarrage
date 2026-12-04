@@ -137,15 +137,9 @@ private indicatorClearAt = 0
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 
-// --- 9 エリア仕様の状態 (notes「スマホ操作の再設計案」) ---
-private selectedArea = 7
-private path: { x: number; y: number}[] = []
-private microOffset = { x: 0, y: 0}
+// 9 エリア仕様の状態 (選択エリア・経路・危険度など) は GameState 側に集約した
+// (notes「スマホ操作の再設計案」)。ここに残るのは表示に結びついた状態だけ
 private microSampleAt = 0
-private dangerScores: number[] = new Array<number>(AREA_COUNT).fill(0)
-private redSince: (number | null)[] = new Array<number | null>(AREA_COUNT).fill(null)
-private nextScoreAt = 1000
-private newsPriority: { text: string; until: number} | null = null
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -191,13 +185,13 @@ initWithState(state: GameState): void {
 this.state = state
 this.scheduled = []
 this.nextEntityId = 1
-this.selectedArea = areaFromPoint(state.player.x, state.player.y)
-this.path = []
-this.microOffset = { x: 0, y: 0}
-this.dangerScores = new Array<number>(AREA_COUNT).fill(0)
-this.redSince = new Array<number | null>(AREA_COUNT).fill(null)
-this.nextScoreAt = 1000
-this.newsPriority = null
+state.selectedArea = areaFromPoint(state.player.x, state.player.y)
+state.path = []
+state.microOffset = { x: 0, y: 0}
+state.dangerScores = new Array<number>(AREA_COUNT).fill(0)
+state.redSince = new Array<number | null>(AREA_COUNT).fill(null)
+state.nextScoreAt = 1000
+state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
 this.captionVisible = false
@@ -246,14 +240,14 @@ private selectArea(index: number): void {
 if (!this.state) return
 const player = this.state.player
 const currentArea = areaFromPoint(player.x, player.y)
-if (index!== currentArea && isDangerous(this.dangerScores[currentArea])) {
+if (index!== currentArea && isDangerous(this.state.dangerScores[currentArea])) {
 // 赤エリアからの離脱ボーナス (神回避)。
 // v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
 this.state.score += ESCAPE_BONUS
 this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
-this.selectedArea = index
-this.path = this.planPath({ x: player.x, y: player.y}, index)
+this.state.selectedArea = index
+this.state.path = this.planPath({ x: player.x, y: player.y}, index)
 this.microSampleAt = 0
 }
 
@@ -309,8 +303,8 @@ const player = this.state.player
 const startX = player.x
 const startY = player.y
 
-if (this.path.length > 0) {
-const target = this.path[0]
+if (this.state.path.length > 0) {
+const target = this.state.path[0]
 const dx = target.x - player.x
 const dy = target.y - player.y
 const dist = Math.hypot(dx, dy)
@@ -318,7 +312,7 @@ const step = CROW_MOVE_SPEED * dt
 if (dist <= step) {
 player.x = target.x
 player.y = target.y
-this.path.shift()
+this.state.path.shift()
 } else {
 player.x += (dx / dist) * step
 player.y += (dy / dist) * step
@@ -327,11 +321,11 @@ player.y += (dy / dist) * step
 // エリア内マイクロ回避: 中心付近で最も弾道から遠いオフセットへ寄り続ける
 if (this.state.elapsedMs - this.microSampleAt >= MICRO_SAMPLE_INTERVAL_MS) {
 this.microSampleAt = this.state.elapsedMs
-this.microOffset = this.pickMicroOffset()
+this.state.microOffset = this.pickMicroOffset()
 }
-const center = areaCenter(this.selectedArea)
-const desiredX = center.x + this.microOffset.x
-const desiredY = center.y + this.microOffset.y
+const center = areaCenter(this.state.selectedArea)
+const desiredX = center.x + this.state.microOffset.x
+const desiredY = center.y + this.state.microOffset.y
 const dx = desiredX - player.x
 const dy = desiredY - player.y
 const dist = Math.hypot(dx, dy)
@@ -361,8 +355,8 @@ player.vy = 0
 
 private pickMicroOffset(): { x: number; y: number} {
 if (!this.state) return { x: 0, y: 0}
-const rect = areaRect(this.selectedArea)
-const center = areaCenter(this.selectedArea)
+const rect = areaRect(this.state.selectedArea)
+const center = areaCenter(this.state.selectedArea)
 const bullets = this.state.enemyBullets
 const inset = 40
 let best = { x: 0, y: 0}
@@ -387,20 +381,20 @@ private updateDanger(): void {
 if (!this.state) return
 const state = this.state
 const now = state.elapsedMs
-this.dangerScores = computeAreaDanger(state.enemyBullets, state.enemies)
+state.dangerScores = computeAreaDanger(state.enemyBullets, state.enemies)
 const playerArea = areaFromPoint(state.player.x, state.player.y)
 for (let i = 0; i < AREA_COUNT; i++) {
-if (isDangerous(this.dangerScores[i])) {
-if (this.redSince[i] === null) {
-this.redSince[i] = now
+if (isDangerous(state.dangerScores[i])) {
+if (state.redSince[i] === null) {
+state.redSince[i] = now
 // v3: 危険の告知は赤い予告エリアの見た目だけで行う。
 // 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
 }
 } else {
-this.redSince[i] = null
+state.redSince[i] = null
 }
 }
-const since = this.redSince[playerArea]
+const since = state.redSince[playerArea]
 if (since!== null && now - since >= RED_GRACE_MS && state.elapsedMs >= state.invincibleUntilMs) {
 state.player.alive = false
 }
@@ -408,9 +402,9 @@ state.player.alive = false
 
 private updateSurvivalScore(): void {
 if (!this.state) return
-while (this.state.elapsedMs >= this.nextScoreAt) {
+while (this.state.elapsedMs >= this.state.nextScoreAt) {
 this.state.score += SCORE_PER_SECOND
-this.nextScoreAt += 1000
+this.state.nextScoreAt += 1000
 }
 }
 
@@ -566,7 +560,7 @@ this.areaText.text = `エリア: ${areaNumber(current)}`
 
 private setNews(text: string, durationMs: number): void {
 if (!this.state) return
-this.newsPriority = { text, until: this.state.elapsedMs + durationMs}
+this.state.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 }
 
 /**
@@ -727,8 +721,8 @@ const now = this.state.elapsedMs
 // 上部ニュース: 優先項目 (出現・神回避) があればそれ、無ければ
 // 事実の短文を 6 秒ごとに切り替える
 let text: string
-if (this.newsPriority && now < this.newsPriority.until) {
-text = this.newsPriority.text
+if (this.state.newsPriority && now < this.state.newsPriority.until) {
+text = this.state.newsPriority.text
 } else {
 text = NEWS_ITEMS[Math.floor(now / 6000) % NEWS_ITEMS.length]
 }
@@ -779,7 +773,7 @@ g.clear()
 const playerArea = areaFromPoint(state.player.x, state.player.y)
 for (let i = 0; i < AREA_COUNT; i++) {
 const rect = areaRect(i)
-const score = this.dangerScores[i]
+const score = state.dangerScores[i]
 if (isDangerous(score)) {
 const pulse = 0.2 + 0.09 * Math.sin(state.elapsedMs * 0.012)
 g.rect(rect.x, rect.y, rect.width, rect.height).fill({ color: 0xff2222, alpha: pulse})
@@ -797,7 +791,7 @@ color: 0xffb020,
 alpha: 0.55,
 })
 }
-if (i === this.selectedArea) {
+if (i === state.selectedArea) {
 g.rect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4).stroke({
 width: 2,
 color: COLORS.player,
@@ -812,8 +806,8 @@ alpha: 0.1,
 })
 }
 // 自機が赤エリアにいる間、残り猶予を上端バーで示す
-if (i === playerArea && this.redSince[i]!== null) {
-const remain = 1 - (state.elapsedMs - (this.redSince[i] as number)) / RED_GRACE_MS
+if (i === playerArea && state.redSince[i]!== null) {
+const remain = 1 - (state.elapsedMs - (state.redSince[i] as number)) / RED_GRACE_MS
 if (remain > 0) {
 g.rect(rect.x, rect.y, rect.width * remain, 6).fill({ color: 0xffffff, alpha: 0.9})
 }

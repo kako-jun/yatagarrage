@@ -79,6 +79,21 @@ export type GameState = {
   lastFiredAt: number
   enemySpawnAt: number
   invincibleUntilMs: number
+  // --- 9 エリア仕様の状態 (プレーンなデータのみ。表示物は持たない) ---
+  /** 現在選択中のエリア index (0 = 左上, row-major) */
+  selectedArea: number
+  /** 選択エリアへの自動移動の経路 (ウェイポイント列) */
+  path: Vec2[]
+  /** エリア内マイクロ回避の目標オフセット (エリア中心からの相対 px) */
+  microOffset: Vec2
+  /** エリアごとの危険度スコア (danger.computeAreaDanger の結果) */
+  dangerScores: number[]
+  /** エリアごとに「赤くなった時刻 (ms)」。赤でないエリアは null */
+  redSince: (number | null)[]
+  /** 生存スコアを次に加算する時刻 (ms) */
+  nextScoreAt: number
+  /** 上部ニュースの優先表示 (文言と表示期限 ms)。表示そのものはシーン側 */
+  newsPriority: { text: string; until: number } | null
 }
 
 export const createInitialGameState = (): GameState => ({
@@ -99,4 +114,13 @@ export const createInitialGameState = (): GameState => ({
   lastFiredAt: 0,
   enemySpawnAt: 1500,
   invincibleUntilMs: 2500,
+  // 初期位置 (下段中央) のエリア index。initWithState で現在位置から再計算される
+  selectedArea: 7,
+  path: [],
+  microOffset: { x: 0, y: 0 },
+  // エリア数は 3×3 = 9 (areas.AREA_COUNT と一致させる)
+  dangerScores: new Array<number>(9).fill(0),
+  redSince: new Array<number | null>(9).fill(null),
+  nextScoreAt: 1000,
+  newsPriority: null,
 })
