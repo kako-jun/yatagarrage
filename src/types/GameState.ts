@@ -12,6 +12,9 @@ export const PLAY_AREA_CENTER_X = (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2
 /** 二段階弾が後半でプレイヤー狙いに切り替わる時の速度 (px/s)。GameScene と spawnGuard で共有する */
 export const TWO_STAGE_AIM_SPEED = 250
 
+/** 敵のスポーン Y 座標 (プレイエリア上端の 20px 上、画面外から現れる)。GameScene と spawnGuard で共有する */
+export const ENEMY_SPAWN_Y = PLAY_AREA_TOP - 20
+
 export type Vec2 = { x: number; y: number }
 
 export type Entity = {
