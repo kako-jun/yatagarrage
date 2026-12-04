@@ -251,7 +251,6 @@ this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
 this.nextFizzleCheckAt = 0
-this.indicatorClearAt = 0
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
