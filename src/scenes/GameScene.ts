@@ -1047,7 +1047,16 @@ g.circle(bullet.x, bullet.y, bullet.size * 0.45).fill({ color: 0xffffff, alpha: 
 }
 }
 
-/** 八咫烏: 地面の影 + 羽ばたく翼 + 体 + 金の嘴 + 当たり判定コア */
+/**
+ * 八咫烏: ハロー + 地面の影 + 足元の脈動リング + 羽ばたく翼 + 体 + 金の嘴
+ * + 当たり判定コア。
+ * v8: 現在エリアをパネルで示すことはしない (パネルの色は危険/警告/選択先
+ * の意味だけを保つ)。代わりにカラス自体の描画で「絶対に見失わない」こと
+ * を担保する。暗いシルエットは明るい花火・赤パネル・写真背景のどこでも
+ * 沈むため、輪郭は明るいリムで縁取り、背後に淡いハローを敷く。影と
+ * 足元リングで接地感 (高度感) を出す。UI 的なステッカーにならないよう、
+ * 追加要素はすべて自機の色 (シアン) と影の範囲に抑えている。
+ */
 private drawCrow(g: Graphics, elapsedMs: number): void {
 if (!this.state) return
 const player = this.state.player
@@ -1056,30 +1065,45 @@ this.state.elapsedMs < this.state.invincibleUntilMs
 ? 0.55 + 0.45 * Math.sin(this.state.elapsedMs * 0.02)
 : 1
 const flap = Math.sin(elapsedMs * 0.018) * 5
-// 影 (見下ろし視点の高度感)
-g.ellipse(player.x, player.y + 20, 15, 5.5).fill({ color: 0x000000, alpha: 0.3})
-// 翼
-g.poly([
+const haloPulse = 1 + 0.07 * Math.sin(elapsedMs * 0.004)
+// ハロー (背後の柔らかい光。明るい背景でも暗い背景でも自機の居場所を作る)
+g.circle(player.x, player.y, 27 * haloPulse).fill({ color: COLORS.player, alpha: 0.07 * blink})
+g.circle(player.x, player.y, 18 * haloPulse).fill({ color: COLORS.player, alpha: 0.1 * blink})
+// 影 (見下ろし視点の高度感。v8 で少し濃く・大きくして接地を強める)
+g.ellipse(player.x, player.y + 20, 17, 6.5).fill({ color: 0x000000, alpha: 0.45 * blink})
+// 足元の脈動リング (影の縁を光らせる程度の、控えめな鼓動)
+const ringPulse = 0.38 + 0.18 * Math.sin(elapsedMs * 0.005)
+g.ellipse(player.x, player.y + 20, 19, 7.5).stroke({
+width: 1.6,
+color: COLORS.player,
+alpha: ringPulse * blink,
+})
+const wingStroke = { width: 1.6, color: 0xbfefff, alpha: 0.85 * blink }
+// 翼 (塗り + 明るいリム)
+const leftWing = [
 player.x - 4,
 player.y - 2,
 player.x - 24,
 player.y - 8 - flap,
 player.x - 20,
 player.y + 8,
-]).fill({ color: 0x1a2030, alpha: blink})
-g.poly([
+]
+const rightWing = [
 player.x + 4,
 player.y - 2,
 player.x + 24,
 player.y - 8 - flap,
 player.x + 20,
 player.y + 8,
-]).fill({ color: 0x1a2030, alpha: blink})
+]
+g.poly(leftWing).fill({ color: 0x1a2030, alpha: blink})
+g.poly(leftWing).stroke(wingStroke)
+g.poly(rightWing).fill({ color: 0x1a2030, alpha: blink})
+g.poly(rightWing).stroke(wingStroke)
 // 尾羽 (三本足ならぬ三枚尾: 八咫烏らしさ)
-g.poly([player.x - 5, player.y + 8, player.x, player.y + 20, player.x + 5, player.y + 8]).fill({
-color: 0x1a2030,
-alpha: blink,
-})
+const tail = [player.x - 5, player.y + 8, player.x, player.y + 20, player.x + 5, player.y + 8]
+g.poly(tail).fill({ color: 0x1a2030, alpha: blink})
+g.poly(tail).stroke(wingStroke)
 // 体と頭
 g.circle(player.x, player.y, 10).fill({ color: 0x252c40, alpha: blink})
 g.circle(player.x, player.y - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
@@ -1087,8 +1111,9 @@ g.circle(player.x, player.y - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
 g.poly([player.x - 2.5, player.y - 11, player.x + 2.5, player.y - 11, player.x, player.y - 17]).fill(
 { color: 0xffc933, alpha: blink},
 )
-// コア (判定点) と縁取り
-g.circle(player.x, player.y, 10).stroke({ width: 1.4, color: COLORS.player, alpha: 0.75 * blink})
+// コア (判定点) と縁取り: 体の輪郭は明るいリムで強く縁取る (v8)
+g.circle(player.x, player.y, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
+g.circle(player.x, player.y - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
 g.circle(player.x, player.y + 1, 3).fill({ color: 0xffffff, alpha: blink})
 }
 
