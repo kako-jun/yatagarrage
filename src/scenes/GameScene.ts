@@ -206,7 +206,12 @@ state.microOffset = { x: 0, y: 0}
 state.dangerScores = new Array<number>(AREA_COUNT).fill(0)
 state.redSince = new Array<number | null>(AREA_COUNT).fill(null)
 state.redEpisodeActive = false
-state.nextScoreAt = 1000
+// 生存スコアの次回加算時刻は復元された経過時刻から導出する。
+// 固定値 1000 を入れると elapsedMs > 0 の復元 state で即時多重加算される。
+// 新規 state (elapsedMs = 0) では従来通り 1000 になる
+state.nextScoreAt = state.elapsedMs + 1000
+this.microSampleAt = 0
+this.indicatorClearAt = 0
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
