@@ -36,6 +36,7 @@ FIZZLE_SHORT_HORIZON_MS,
 SpawnGuard,
 } from '../game/spawnGuard'
 import { TrailLayer} from '../game/Trail'
+import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import {
 Bullet,
@@ -143,6 +144,7 @@ private background = new AerialBackground()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
 private trailLayer = new TrailLayer()
+private fizzleLayer = new FizzleEffectLayer()
 private entityGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
@@ -192,6 +194,7 @@ this.playLayer.addChild(this.gridGraphics)
 this.playLayer.addChild(this.trailLayer.container)
 this.playLayer.addChild(this.gravity.container)
 this.playLayer.addChild(this.entityGraphics)
+this.playLayer.addChild(this.fizzleLayer.container)
 
 this.buildUI()
 this.addChild(this.uiLayer)
@@ -257,6 +260,7 @@ this.captionShown = ''
 this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
+this.fizzleLayer.clear()
 this.entityGraphics.clear()
 this.updateUI()
 // 開始直後は「何が出現したか」をニュースとして短く出す
@@ -449,6 +453,9 @@ const state = this.state
 state.enemyBullets = state.enemyBullets.filter(bullet => {
 if (!ids.has(bullet.id)) return true
 this.trailLayer.remove(bullet.id)
+// 不発フィードバック: 実際に除去された弾にだけ、その位置・色で
+// 小さく短いパフを出す (描画専用。スポーン拒否の候補弾はここを通らない)
+this.fizzleLayer.spawn(bullet.x, bullet.y, bullet.color, bullet.size, bullet.id, state.elapsedMs)
 return false
 })
 }
@@ -1139,6 +1146,7 @@ for (const bullet of state.enemyBullets) {
 this.trailLayer.add(bullet.id, bullet.x, bullet.y, bullet.color, bullet.size)
 }
 this.trailLayer.update()
+this.fizzleLayer.update(state.elapsedMs)
 
 const g = this.entityGraphics
 g.clear()
