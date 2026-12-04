@@ -55,8 +55,8 @@ const ESCAPE_BONUS = 50
 
 const SUBTITLE_DEFAULTS = [
 '実況「八咫烏が\n花火の間隙を縫って飛行中です！」',
-'解説「危険エリアは実際の弾の\n位置と接近から算出されています」',
-'解説「重力源が弾道を曲げるため\n危険エリアは周回ごとに変わります」',
+'実況「打ち上げの間隔が\n少しずつ短くなってまいりました」',
+'解説「八咫烏の三本足は\n過去・現在・未来を掴むと言われます」',
 ] as const
 
 type ScheduledCallback = { fireAt: number; fn: () => void}
@@ -187,7 +187,7 @@ const currentArea = areaFromPoint(player.x, player.y)
 if (index!== currentArea && isDangerous(this.dangerScores[currentArea])) {
 // 赤エリアからの離脱ボーナス (神回避)
 this.state.score += ESCAPE_BONUS
-this.setSubtitle(`神回避！\nエリア${areaNumber(currentArea)}を離脱 +${ESCAPE_BONUS}`, 2200)
+this.setSubtitle(`神回避！\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
 this.selectedArea = index
 this.path = this.planPath({ x: player.x, y: player.y}, index)
@@ -316,9 +316,8 @@ for (let i = 0; i < AREA_COUNT; i++) {
 if (isDangerous(this.dangerScores[i])) {
 if (this.redSince[i] === null) {
 this.redSince[i] = now
-if (i === playerArea) {
-this.setSubtitle(`【警告】\nエリア${areaNumber(i)}が危険です\nただちに離れてください！`, 1800)
-}
+// v3: 危険の告知は赤い予告エリアの見た目だけで行う。
+// 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
 }
 } else {
 this.redSince[i] = null
@@ -481,10 +480,8 @@ private updateUI(): void {
 if (!this.state) return
 this.scoreText.text = `スコア: ${this.state.score}`
 const current = areaFromPoint(this.state.player.x, this.state.player.y)
-const danger = isDangerous(this.dangerScores[current])
-this.areaText.text = danger
-? `エリア: ${areaNumber(current)} ― 危険！`
-: `エリア: ${areaNumber(current)}`
+// v3: HUD にも危険の文字告知は出さない (赤い予告エリアが伝える)
+this.areaText.text = `エリア: ${areaNumber(current)}`
 for (let i = 0; i < AREA_COUNT; i++) {
 this.gridLabels[i].alpha = i === this.selectedArea? 0.95: 0.4
 }
