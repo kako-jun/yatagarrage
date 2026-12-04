@@ -1,6 +1,7 @@
 import {
   Bullet,
   Enemy,
+  ENEMY_SPAWN_Y,
   PLAY_AREA_BOTTOM,
   PLAY_AREA_LEFT,
   PLAY_AREA_RIGHT,
@@ -204,7 +205,7 @@ export class SpawnGuard {
    */
   enemySpawnOk(candidateX: number, candidateVy: number, enemies: readonly Enemy[]): boolean {
     const simEnemies = enemies.map(e => ({ x: e.x, y: e.y, vx: e.vx, vy: e.vy }))
-    simEnemies.push({ x: candidateX, y: PLAY_AREA_TOP - 20, vx: 0, vy: candidateVy })
+    simEnemies.push({ x: candidateX, y: ENEMY_SPAWN_Y, vx: 0, vy: candidateVy })
     const stepMs = 50
     const dt = stepMs / 1000
     // 候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒)

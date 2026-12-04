@@ -41,6 +41,7 @@ import {
 Bullet,
 BulletFlags,
 Enemy,
+ENEMY_SPAWN_Y,
 GameState,
 PLAY_AREA_BOTTOM,
 PLAY_AREA_CENTER_X,
@@ -412,12 +413,6 @@ player.vy = 0
 }
 
 /**
- * 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする。
- * 滞留タイマーと赤エピソードの進行は danger.updateDangerTracking が担う。
- * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
- * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
- */
-/**
  * 安全エリア保証のセーフティネット (spawnGuard.ts の第 2 層)。
  * スポーン時ガードをすり抜けて「既存弾だけで詰みが確定する」状態が
  * 迫った場合のみ、最も安全なエリアへ寄与している弾を不発として消す。
@@ -459,6 +454,12 @@ return false
 })
 }
 
+/**
+ * 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする。
+ * 滞留タイマーと赤エピソードの進行は danger.updateDangerTracking が担う。
+ * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
+ * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
+ */
 private updateDanger(): void {
 if (!this.state) return
 const state = this.state
@@ -965,7 +966,7 @@ if (x === null) return
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
-y: PLAY_AREA_TOP - 20,
+y: ENEMY_SPAWN_Y,
 vx: 0,
 vy,
 radius: ENEMY_RADIUS,
