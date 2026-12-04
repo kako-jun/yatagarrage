@@ -21,6 +21,7 @@ trajectoryClearance,
 import { GravityField} from '../game/GravityField'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
+import { measureWhiteInkCenterOffset } from '../game/inkMeasure'
 import { TrailLayer} from '../game/Trail'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import {
@@ -622,6 +623,7 @@ t.x = NEWS_SUPER_CENTER_X - rendered + 0.5
  * 事情をすべて含んだ実測値になる。テクスチャへアクセスできない環境
  * では null を返し、呼び出し側は文字列ベースの測定にフォールバック
  * する。結果は文字列単位でキャッシュされる (同じ行は 1 回だけ測る)。
+ * 画素走査そのものは inkMeasure.measureWhiteInkCenterOffset に委譲する。
  */
 private renderedInkOffsetCache = new Map<string, number | null>()
 
@@ -642,22 +644,7 @@ const ctx = cv.getContext('2d', { willReadFrequently: true })
 if (ctx) {
 ctx.drawImage(resource, 0, 0)
 const data = ctx.getImageData(0, 0, w, h).data
-let minX = Infinity
-let maxX = -Infinity
-for (let y = 0; y < h; y++) {
-for (let x = 0; x < w; x++) {
-const idx = (y * w + x) * 4
-// 白文字の塗りだけを数える (縁取りと影は黒なので混ざらない)
-if (data[idx + 3] > 10 && data[idx] > 230 && data[idx + 1] > 230 && data[idx + 2] > 230) {
-if (x < minX) minX = x
-if (x > maxX) maxX = x
-}
-}
-}
-if (maxX >= minX) {
-const resolution = source?.resolution ?? 1
-offset = ((minX + maxX) / 2 - w / 2) / resolution
-}
+offset = measureWhiteInkCenterOffset(data, w, h, source?.resolution ?? 1)
 }
 }
 } catch {
