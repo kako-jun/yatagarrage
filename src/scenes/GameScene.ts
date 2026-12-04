@@ -53,11 +53,55 @@ const MICRO_SAMPLE_INTERVAL_MS = 120
 const SCORE_PER_SECOND = 10
 const ESCAPE_BONUS = 50
 
-const SUBTITLE_DEFAULTS = [
-'実況「八咫烏が\n花火の間隙を縫って飛行中です！」',
-'実況「打ち上げの間隔が\n少しずつ短くなってまいりました」',
-'解説「八咫烏の三本足は\n過去・現在・未来を掴むと言われます」',
+/**
+ * ニュース文体 (v4): 画面上部中央の文字は実況の発話ではなく「ニュース」。
+ * 何が出現したか・何が起きているかを名詞句中心に端的に記す。
+ * 括弧装飾 (【】・「」) や感嘆の実況口調は使わない。
+ * 危険の告知 (どこが危険か) は v3 の方針通り文字では出さない。
+ */
+const NEWS_ITEMS = [
+'花火大会\n会場上空',
+'八咫烏\n上空を飛行中',
+'花火\n打ち上げ継続中',
+'重力源\n弾道に影響',
 ] as const
+
+/**
+ * 実況・解説の発話は音声字幕 (クローズドキャプション) として出す (v4)。
+ * テレビの字幕放送の流儀: 黒帯の上に白文字、話者が替わると黄色を使う。
+ * speaker: 'play' = 実況 (白)、'kaisetsu' = 解説 (黄)
+ */
+const CAPTION_LINES = [
+{ text: '八咫烏が花火の間隙を縫って飛行中です', speaker: 'play'},
+{ text: '打ち上げの間隔が少しずつ短くなってまいりました', speaker: 'play'},
+{ text: '八咫烏の三本足は過去・現在・未来を掴むと言われます', speaker: 'kaisetsu'},
+] as const
+const CAPTION_CYCLE_MS = 7000
+const CAPTION_VISIBLE_MS = 5600
+
+/** L 字下帯のティッカー: 情報の羅列を左へ流し続ける (実在のニュースティッカー準拠) */
+const TICKER_ITEMS = [
+'会場 河川敷特設会場',
+'打ち上げ予定 1万発',
+'天候 晴れ',
+'気温 24度',
+'風速 北西の風 2メートル',
+'観客 約8万人',
+'交通 会場周辺は混雑',
+'主催 花火大会実行委員会',
+] as const
+const TICKER_SEPARATOR = '　／　'
+/** ティッカー速度 (px/s)。実放送の読み取り速度 (毎秒 全角4字程度) に合わせた値 */
+const TICKER_SPEED_PX = 72
+const TICKER_LEFT = 120
+
+/**
+ * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
+ * 文字サイズは画面高 600 に対する比率で設計した (根拠は REPORT 参照):
+ * 上部ニュース 24px (4.0%) / 字幕 19px (3.2%) / ティッカー 17px (2.8%) /
+ * L 字側帯 13〜16px (2.2〜2.7%)。
+ */
+const NEWS_FONT_FAMILY = "'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', sans-serif"
 
 type ScheduledCallback = { fireAt: number; fn: () => void}
 
@@ -77,7 +121,11 @@ private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
 private stageText!: Text
-private emergencyText!: Text
+private newsText!: Text
+private captionBand!: Graphics
+private captionText!: Text
+private tickerText!: Text
+private tickerCopyWidth = 0
 private moveIndicator = new Graphics()
 private indicatorClearAt = 0
 private nextEntityId = 1
@@ -91,8 +139,10 @@ private microSampleAt = 0
 private dangerScores: number[] = new Array<number>(AREA_COUNT).fill(0)
 private redSince: (number | null)[] = new Array<number | null>(AREA_COUNT).fill(null)
 private nextScoreAt = 1000
-private subtitlePriority: { text: string; until: number} | null = null
-private subtitleShown = ''
+private newsPriority: { text: string; until: number} | null = null
+private newsShown = ''
+private captionShown = ''
+private captionVisible = false
 
 constructor() {
 super()
@@ -140,12 +190,17 @@ this.microOffset = { x: 0, y: 0}
 this.dangerScores = new Array<number>(AREA_COUNT).fill(0)
 this.redSince = new Array<number | null>(AREA_COUNT).fill(null)
 this.nextScoreAt = 1000
-this.subtitlePriority = null
+this.newsPriority = null
+this.newsShown = ''
+this.captionShown = ''
+this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
 this.moveIndicator.clear()
 this.entityGraphics.clear()
 this.updateUI()
+// 開始直後は「何が出現したか」をニュースとして短く出す
+this.setNews('八咫烏\n会場上空に出現', 3500)
 }
 
 update(ticker: Ticker): void {
@@ -168,7 +223,7 @@ this.updateSurvivalScore()
 this.updateTrailsAndDraw()
 this.drawGrid()
 this.tickIndicators()
-this.updateSubtitle()
+this.updateNewsAndCaptions()
 this.updateUI()
 
 if (!this.state.player.alive &&!this.state.gameOver) {
@@ -185,9 +240,10 @@ if (!this.state) return
 const player = this.state.player
 const currentArea = areaFromPoint(player.x, player.y)
 if (index!== currentArea && isDangerous(this.dangerScores[currentArea])) {
-// 赤エリアからの離脱ボーナス (神回避)
+// 赤エリアからの離脱ボーナス (神回避)。
+// v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
 this.state.score += ESCAPE_BONUS
-this.setSubtitle(`神回避！\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
+this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
 this.selectedArea = index
 this.path = this.planPath({ x: player.x, y: player.y}, index)
@@ -368,7 +424,7 @@ this.uiLayer.addChild(leftBar)
 
 const liveText = new Text({
 text: 'LIVE',
-style: { fontFamily: 'sans-serif', fontSize: 15, fill: 0xffffff, fontWeight: 'bold'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 14, fill: 0xffffff, fontWeight: 'bold'},
 })
 liveText.anchor.set(0.5)
 liveText.x = PLAY_AREA_LEFT / 2
@@ -377,7 +433,7 @@ this.uiLayer.addChild(liveText)
 
 const vertical = new Text({
 text: '花\n火\n大\n会',
-style: { fontFamily: 'sans-serif', fontSize: 17, fill: 0xcfe0ff, align: 'center'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 16, fill: 0xcfe0ff, align: 'center'},
 })
 vertical.anchor.set(0.5, 0)
 vertical.x = PLAY_AREA_LEFT / 2
@@ -386,7 +442,7 @@ this.uiLayer.addChild(vertical)
 
 this.stageText = new Text({
 text: 'S\nT\nA\nG\nE\n\n1',
-style: { fontFamily: 'sans-serif', fontSize: 15, fill: 0x8fa8d8, align: 'center'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 13, fill: 0x8fa8d8, align: 'center'},
 })
 this.stageText.anchor.set(0.5)
 this.stageText.x = PLAY_AREA_LEFT / 2
@@ -404,44 +460,75 @@ this.uiLayer.addChild(bottomBar)
 
 const sokuhou = new Text({
 text: '速報',
-style: { fontFamily: 'sans-serif', fontSize: 20, fill: 0xffffff, fontWeight: 'bold'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 20, fill: 0xffffff, fontWeight: 'bold'},
 })
 sokuhou.anchor.set(0.5)
 sokuhou.x = 54
 sokuhou.y = PLAY_AREA_BOTTOM + 20
 this.uiLayer.addChild(sokuhou)
 
-// 下帯は L 字枠の一部として静的に使う (v2: 流れるテロップは廃止し、
-// 字幕は画面上部中央の緊急ニュース式に一本化した)
-const bottomLabel = new Text({
-text: '各地の花火大会を生中継中 ― 八咫烏フライト',
-style: { fontFamily: 'sans-serif', fontSize: 15, fill: 0xcfe0ff},
-})
-bottomLabel.anchor.set(0, 0.5)
-bottomLabel.x = 124
-bottomLabel.y = PLAY_AREA_BOTTOM + 20
-this.uiLayer.addChild(bottomLabel)
+// 下帯はティッカー (v4): 情報項目の羅列が左へ流れ続ける。
+// 左端の「速報」ブロックはティッカーの見出しとして固定し、その右を
+// マスクした表示領域にしてテキストだけをスクロールさせる
+const tickerClip = new Graphics()
+tickerClip
+.rect(TICKER_LEFT, PLAY_AREA_BOTTOM, VIEW_WIDTH - TICKER_LEFT, VIEW_HEIGHT - PLAY_AREA_BOTTOM)
+.fill({ color: 0xffffff})
+const tickerContainer = new Container()
+tickerContainer.mask = tickerClip
+this.uiLayer.addChild(tickerClip)
+this.uiLayer.addChild(tickerContainer)
 
-// 緊急字幕 (v2): 緊急ニュースの速報字幕のように、画面上部中央へ
-// 白文字・複数行で出す。背景の色付き帯は敷かず、可読性は太字の白 +
-// 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)
-this.emergencyText = new Text({
+const tickerOneSet = TICKER_ITEMS.join(TICKER_SEPARATOR) + TICKER_SEPARATOR
+this.tickerText = new Text({
+text: tickerOneSet,
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 17, fill: 0xeaf2ff},
+})
+this.tickerText.anchor.set(0, 0.5)
+this.tickerText.y = PLAY_AREA_BOTTOM + 20
+this.tickerCopyWidth = this.tickerText.width
+this.tickerText.text = tickerOneSet.repeat(3)
+tickerContainer.addChild(this.tickerText)
+
+// 上部ニュース (v2 の緊急字幕の器を継承し、v4 で文体をニュースに統一):
+// 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず、可読性は太字の
+// 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)
+this.newsText = new Text({
 text: '',
 style: {
-fontFamily: 'sans-serif',
-fontSize: 20,
+fontFamily: NEWS_FONT_FAMILY,
+fontSize: 24,
 fill: 0xffffff,
 fontWeight: 'bold',
 align: 'center',
-lineHeight: 30,
+lineHeight: 33,
 stroke: { color: 0x000000, width: 5, join: 'round'},
 dropShadow: { color: 0x000000, blur: 4, distance: 2, angle: Math.PI / 2, alpha: 0.85},
 },
 })
-this.emergencyText.anchor.set(0.5, 0)
-this.emergencyText.x = VIEW_WIDTH / 2
-this.emergencyText.y = 42
-this.uiLayer.addChild(this.emergencyText)
+this.newsText.anchor.set(0.5, 0)
+this.newsText.x = VIEW_WIDTH / 2
+this.newsText.y = 42
+this.uiLayer.addChild(this.newsText)
+
+// 音声字幕 (v4): 実況・解説の発話は字幕放送の流儀で、映像領域の下部に
+// 黒帯 + 白文字 (話者が替われば黄色) で出す。上部ニュースとは別系統
+this.captionBand = new Graphics()
+this.uiLayer.addChild(this.captionBand)
+this.captionText = new Text({
+text: '',
+style: {
+fontFamily: NEWS_FONT_FAMILY,
+fontSize: 19,
+fill: 0xffffff,
+fontWeight: 'bold',
+align: 'center',
+},
+})
+this.captionText.anchor.set(0.5, 0.5)
+this.captionText.x = (PLAY_AREA_LEFT + VIEW_WIDTH) / 2
+this.captionText.y = PLAY_AREA_BOTTOM - 24
+this.uiLayer.addChild(this.captionText)
 
 // 右上の生中継バッジ
 const bug = new Graphics()
@@ -452,7 +539,7 @@ bug
 this.uiLayer.addChild(bug)
 const bugText = new Text({
 text: 'LIVE 花火大会 上空',
-style: { fontFamily: 'sans-serif', fontSize: 13, fill: 0xffffff, fontWeight: 'bold'},
+style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 13, fill: 0xffffff, fontWeight: 'bold'},
 })
 bugText.anchor.set(0, 0.5)
 bugText.x = VIEW_WIDTH - 166
@@ -487,25 +574,56 @@ this.gridLabels[i].alpha = i === this.selectedArea? 0.95: 0.4
 }
 }
 
-private setSubtitle(text: string, durationMs: number): void {
+private setNews(text: string, durationMs: number): void {
 if (!this.state) return
-this.subtitlePriority = { text, until: this.state.elapsedMs + durationMs}
+this.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 }
 
-private updateSubtitle(): void {
+private updateNewsAndCaptions(): void {
 if (!this.state) return
 const now = this.state.elapsedMs
+
+// 上部ニュース: 優先項目 (出現・神回避) があればそれ、無ければ
+// 事実の短文を 6 秒ごとに切り替える
 let text: string
-if (this.subtitlePriority && now < this.subtitlePriority.until) {
-text = this.subtitlePriority.text
+if (this.newsPriority && now < this.newsPriority.until) {
+text = this.newsPriority.text
 } else {
-text = SUBTITLE_DEFAULTS[Math.floor(now / 5000) % SUBTITLE_DEFAULTS.length]
+text = NEWS_ITEMS[Math.floor(now / 6000) % NEWS_ITEMS.length]
 }
-if (text!== this.subtitleShown) {
-this.subtitleShown = text
-this.emergencyText.text = text
-this.emergencyText.style.fontSize =
-this.subtitlePriority && now < this.subtitlePriority.until? 24: 20
+if (text!== this.newsShown) {
+this.newsShown = text
+this.newsText.text = text
+}
+
+// ティッカー: 経過時間からオフセットを決め、1 セット分で循環させる
+if (this.tickerCopyWidth > 0) {
+const offset = ((now / 1000) * TICKER_SPEED_PX) % this.tickerCopyWidth
+this.tickerText.x = TICKER_LEFT - offset
+}
+
+// 音声字幕: 実況・解説の発話を周期表示する。発話の無い間は帯ごと消す
+const cyclePos = now % (CAPTION_CYCLE_MS * CAPTION_LINES.length)
+const lineIndex = Math.floor(cyclePos / CAPTION_CYCLE_MS)
+const visible = cyclePos % CAPTION_CYCLE_MS < CAPTION_VISIBLE_MS
+const line = CAPTION_LINES[lineIndex]
+if (visible && (line.text!== this.captionShown ||!this.captionVisible)) {
+this.captionShown = line.text
+this.captionVisible = true
+this.captionText.text = line.text
+this.captionText.style.fill = line.speaker === 'kaisetsu'? 0xffea00: 0xffffff
+this.captionText.visible = true
+const centerX = (PLAY_AREA_LEFT + VIEW_WIDTH) / 2
+const bandW = this.captionText.width + 36
+const bandH = 36
+this.captionBand.clear()
+this.captionBand
+.rect(centerX - bandW / 2, PLAY_AREA_BOTTOM - 42, bandW, bandH)
+.fill({ color: 0x000000, alpha: 0.85})
+} else if (!visible && this.captionVisible) {
+this.captionVisible = false
+this.captionText.visible = false
+this.captionBand.clear()
 }
 }
 
