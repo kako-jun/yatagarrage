@@ -6,16 +6,15 @@
 
 | 定数 | 値 | 説明 |
 |---|---|---|
-| `PLAYER_SPEED` | 300 px/s | キーボード移動速度 (ノルマライズ済み斜め含む) |
-| `PLAYER_FIRE_RATE_MS` | 200 ms | 弾の連射間隔 |
-| `PLAYER_BULLET_SPEED` | 500 px/s | プレイヤー弾の速度 |
-| `PLAYER_BULLET_RADIUS` | 5 px | プレイヤー弾の円判定半径 + 描画半径 |
-| `player.radius` | 12 px | 円判定半径 |
+| `CROW_MOVE_SPEED` | 560 px/s | カラスのエリア間自動移動速度 (`src/scenes/GameScene.ts`) |
+| `CROW_MICRO_SPEED` | 320 px/s | エリア内マイクロ回避の移動速度 |
+| `player.radius` | 12 px | カラスの半径 (プレイエリア端のクランプに使う) |
 
-### 当たり判定について
+自機の射撃は廃止されたため、連射間隔・自機弾速度・自機弾半径の定数は存在しない。移動はプレイヤーが直接操作せず、選択したエリアへの自動移動のみ。
 
-弾幕シューティングの慣例 (player visible 12px / hitbox 2-3px) と違い、当たり判定をプレイヤー描画と同じ 12 px にしている。意図的なカジュアル化で、被弾しやすい代わりに「掠り感」より「ぶつけない範囲」の見極めを楽しんでもらう設計。
-キツくしたい場合は `src/types/GameState.ts` の `createInitialGameState` で `player.radius` を 2-3 に絞ると本格弾幕シュー寄りに。
+### 被弾判定について
+
+現行の被弾は弾との円判定ではなく、エリア単位で決まる。プレイヤーの居るエリアが危険度算出 (`src/game/danger.ts`) で赤 (危険) になり、そのまま `RED_GRACE_MS` = 1000 ms 滞留すると被弾する。`player.radius` は被弾判定には使わない。
 
 ## 敵
 
@@ -24,7 +23,7 @@
 | `ENEMY_SPAWN_INTERVAL_MS` | 1000 ms | 敵スポーン間隔 |
 | `ENEMY_FALL_SPEED_MIN/MAX` | 100-200 px/s | 落下速度のランダム範囲 |
 | `ENEMY_FIRE_INTERVAL_MIN/MAX` | 800-1500 ms | 射撃間隔のランダム範囲 |
-| `ENEMY_RADIUS` | 15 px | 円判定半径 |
+| `ENEMY_RADIUS` | 15 px | 花火玉の描画半径 (被弾判定には使わない) |
 | 初回射撃遅延 | 1500 ms | スポーン後、初発までの猶予 |
 
 ## 弾
@@ -33,7 +32,7 @@
 |---|---|---|
 | `BULLET_DEFAULT_LIFESPAN_MS` | 6000 ms | 弾が消えるまでの最大時間 |
 | `BULLET_DEFAULT_RADIUS` | 4 | デフォルト描画サイズ (`size`) |
-| 衝突半径 | `size + 2` | プレイヤーとの判定で使う |
+| 見た目のコア半径 | `size * 0.55` | `bulletVisual.bulletHitboxRadius(size)`。見た目の本体半径 (`size`) より小さく、花火風描画の濃いコアの半径。判定相当として見せる大きさで、実際の被弾判定には使われない (被弾はエリア滞留方式) |
 | 弾基本速度 | 200 px/s | パターン側で乗数調整可 |
 | `TWO_STAGE_AIM_SPEED` | 250 px/s | 二段階弾 (Pattern #19) が後半でプレイヤー狙いに切替えるときの速度 |
 
@@ -76,8 +75,9 @@ elapsedMs |  事象
 | `PLAY_AREA_RIGHT` | 800 |
 | `PLAY_AREA_TOP` | 0 |
 | `PLAY_AREA_BOTTOM` | 560 (下 UI 帯の上端) |
-| 左 UI 帯 | 0-60 px (青 alpha 0.8、縦書き "STAGE 1") |
-| 下 UI 帯 | y 560-600 (青 alpha 0.8、デバッグテキスト) |
+| 左 UI 帯 | 0-60 px (L 字ニュース枠: 紺 alpha 0.94、上部に赤帯 + "LIVE"、縦書き見出し「花火大会打ち上げ実施中」36px) |
+| 下 UI 帯 | y 560-600 (L 字ニュース枠: 紺 alpha 0.96、左端に赤い「速報」ブロック、その右は情報ティッカーが左へスクロール) |
+| 上部スーパー | 白文字・複数行。行ごとのインク中心が映像エリア中心 `PLAY_AREA_CENTER_X` = 430 に来るよう光学センタリング (`inkMeasure` で実測補正)。エリア左上に数字ラベルは表示しない |
 
 ## 残像
 

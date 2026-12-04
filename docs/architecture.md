@@ -33,32 +33,24 @@ Application
 
 - `GameScene.initWithState(state)` でゲーム開始時の状態を渡せる (デバッグ・テスト・将来のロード機能のため)
 - `update()` は `state` を読み書きするだけ。描画は `entityGraphics.clear() → fill()` で毎フレーム描き直す
-- 全エンティティ (player / playerBullet / enemy / enemyBullet) は `id` を持ち、`TrailLayer` での残像管理に使う
+- 敵・敵弾は `id` を持ち、`TrailLayer` での残像管理に使う (player は `TrailLayer` 上で id 0 として扱う)。自機弾は廃止されたため、現行のゲームプレイで発射されるのは敵弾のみ (`state.bullets` は型に残るのみで発射経路は無い)
 
 ## 描画方針
 
-- スプライト / テクスチャは使わない。全て `PIXI.Graphics` のプリミティブ (triangle, rect, circle) で描く
+- ゲーム要素 (カラス・敵・弾・グリッド・UI) は `PIXI.Graphics` のプリミティブ (triangle, rect, circle) で毎フレーム描く。例外は背景で、`AerialBackground` が生成した写実航空写真プレート (正方形) と靄を `Sprite` / テクスチャで扱い、プレートはオフスクリーン Canvas 経由でドット化してから表示する
 - 残像 (`Trail`) は単一 `Graphics` に全 ID の点をまとめて描画
-- 重力源 (`GravityField`) はそれぞれ独立した `Graphics` (周回しながら描画位置を更新)
+- 重力源 (`GravityField`) はそれぞれ独立した `Graphics` (周回しながら描画位置を更新)。ただしマーカー (重力源のたま) の表示は DebugScene のみで、GameScene は `showMarkers: false` を渡す (重力の効果自体は通常ゲームでも効く)
 - UI 帯 (左の縦帯 + 下の横帯) は 1 度だけ `Graphics` で描いて配置
 
 オブジェクトプールは持たず、配列 `filter()` で寿命管理。35 種類の弾幕でも数百〜千個程度なので軽量。
 
-## 衝突判定
+## 被弾判定 (9 エリア AoE)
 
-AABB の代わりに**円距離**を使う。実装は `src/game/collision.ts` の `overlapsCircle` (sum of radii 境界 inclusive)。同ファイルに `clamp` も同居 (プレイヤー位置の画面内固定で使う)。
+現行の被弾判定は弾との直接接触ではなく、エリア単位の滞留で決まる。`GameScene.updateDanger()` が毎フレーム `src/game/danger.ts` の `computeAreaDanger(state.enemyBullets, state.enemies)` で各エリアの危険度 (実弾の位置・数・接近度 + 敵本体の寄与) を算出し、閾値 `DANGER_THRESHOLD` を超えたエリアを赤予告にする。プレイヤーの居るエリアが赤のまま `RED_GRACE_MS` (1000 ms) 経過すると被弾 (`player.alive = false`)。滞留タイマーの基準は「エリアが赤くなった時刻」であってプレイヤーの入場時刻ではない (notes の仕様文「赤くなったエリアに 1 秒後もいると被弾」に一致する仕様として維持する)。無敵期間 (`state.invincibleUntilMs`) の間は滞留タイマー自体を進めない (無敵中もタイマーが進んで無敵明けに即被弾する、ということはない)。無敵が明けてから `RED_GRACE_MS` の猶予が始まる。なお `updateDangerTracking` は被弾後も `redSince` を消さないため、エリアが赤い間は `playerHit` を返し続けるが、GameScene 側は被弾で gameOver になり以後の更新が遮断される。
 
-```ts
-const overlapsCircle = (a, b) =>
-  (a.x - b.x) ** 2 + (a.y - b.y) ** 2 <= (a.radius + b.radius) ** 2
-```
+`src/game/bulletVisual.ts` の `bulletHitboxRadius(size) = size * 0.55` は弾の「見た目のコア半径」で、花火風描画の濃いコアを判定相当の大きさとして見せるための描画専用の値。実際の被弾判定は上記のエリア滞留方式のみで、`bullet.radius` は判定には使われない。
 
-判定対象は 3 種類:
-1. `player × enemy`
-2. `player × enemyBullet`
-3. `playerBullet × enemy`
-
-開始 `state.invincibleUntilMs` までは player の衝突をスキップ (`checkCollisions` 内で early return)。
+`src/game/collision.ts` の `overlapsCircle` (円距離、sum of radii 境界 inclusive) はユーティリティとして残っているが、現行の GameScene の被弾判定には使われていない。同ファイルの `clamp` はプレイヤー位置のプレイエリア内固定に使う。
 
 ## 弾幕パターン
 
@@ -92,7 +84,12 @@ const overlapsCircle = (a, b) =>
 
 ## 入力
 
-`src/game/Input.ts` がキーボード (矢印 + Space) と Pointer (外周タップ=射撃 / 中央タップ=移動) を一本化。`GameScene` が `input.onAction(...)` で受け取る。
+入力は「安全エリアの選択」だけに一本化されている。自機の自由移動と射撃はない。
+
+- **キーボード**: `GameScene` 自身が `window` の `keydown` を聞き、`src/game/areas.ts` の `areaIndexFromKeyCode(code)` で `Digit1`〜`Digit9` / `Numpad1`〜`Numpad9` をエリア表示番号 (テンキー配置) として解釈して `selectArea(index)` を呼ぶ。`Input.attachKeyboard()` (矢印 + Space) は現行の GameScene では使われていない
+- **Pointer**: `src/game/Input.ts` の `Input.attachPointer(target, ...)` + `input.onAction(...)` を使う。`Input` 内部ではタップ位置が外周かどうかで action の `type` (`move` / `shoot`) を分けるが、GameScene は `type` を区別せず、タップ座標を `areaFromPoint(action.x, action.y)` でエリアに変換して `selectArea(...)` する
+
+選択されたエリアへはカラスが自動移動する (弾道との距離を最大化する経路計画 + エリア内マイクロ回避、`GameScene.selectArea` / `planPath` / `updatePlayerMovement`)。
 
 Pointer のタッチ対象は `GameScene` 自身 (`eventMode='static'` + 全画面 `hitArea`)。シーンを切り替えると Container の `visible=false` で自然に非アクティブ。
 
