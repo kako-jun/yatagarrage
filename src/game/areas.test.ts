@@ -125,6 +125,22 @@ describe('areas', () => {
     expect(areaFromPoint(boundaryX, y)).toBe(1)
     expect(areaFromPoint(boundaryX + 1, y)).toBe(1)
   })
+
+  it('areaRect は非有限値 (NaN / Infinity) を index 0 として扱う', () => {
+    expect(areaRect(NaN)).toEqual(areaRect(0))
+    expect(areaRect(Infinity)).toEqual(areaRect(0))
+  })
+
+  it('areaNumber は非有限値 (NaN) を index 0 として扱う', () => {
+    expect(areaNumber(NaN)).toBe(areaNumber(0))
+    expect(areaNumber(NaN)).toBe(7) // index 0 = 左上 = 表示番号 7
+  })
+
+  it('indexFromNumber は非有限値 (NaN / -Infinity) を表示番号 1 として扱う', () => {
+    expect(indexFromNumber(NaN)).toBe(indexFromNumber(1))
+    expect(indexFromNumber(-Infinity)).toBe(indexFromNumber(1))
+    expect(indexFromNumber(NaN)).toBe(6) // 表示番号 1 = 左下
+  })
 })
 
 /** 浮動小数 x の 1 ULP 上の値を返す */

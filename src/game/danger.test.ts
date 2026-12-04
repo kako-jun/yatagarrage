@@ -279,3 +279,98 @@ describe('trajectoryClearance', () => {
     expect(trajectoryClearance(0, 0, [])).toBe(Number.POSITIVE_INFINITY)
   })
 })
+
+describe('updateDangerTracking (神回避の移動条件と被弾継続の回帰)', () => {
+  const initialTracking = (): DangerTracking => ({
+    redSince: new Array<number | null>(9).fill(null),
+    redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
+  })
+  /** 指定した複数エリアだけが危険閾値に達したスコア列 */
+  const redAtAreas = (...areas: number[]): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    for (const area of areas) scores[area] = DANGER_THRESHOLD
+    return scores
+  }
+  const safe = new Array<number>(9).fill(0)
+  const NO_INVINCIBLE = 0
+
+  it('エピソード中にエリア移動せず、同じエリアに留まったまま安全化した場合は escapeCompleted が立たない', () => {
+    const start = updateDangerTracking(initialTracking(), redAtAreas(4), 4, 0, NO_INVINCIBLE)
+    expect(start.redEpisodeActive).toBe(true)
+
+    const staying = updateDangerTracking(start, redAtAreas(4), 4, 100, NO_INVINCIBLE)
+    expect(staying.redEpisodeActive).toBe(true)
+    expect(staying.escapeCompleted).toBe(false)
+
+    // 移動しないまま危険度が下がって安全化してもボーナスは付かない
+    const subsided = updateDangerTracking(staying, safe, 4, 200, NO_INVINCIBLE)
+    expect(subsided.escapeCompleted).toBe(false)
+    expect(subsided.playerHit).toBe(false)
+    expect(subsided.redEpisodeActive).toBe(false)
+
+    // その後も安全なままで遅れて立つことはない
+    const after = updateDangerTracking(subsided, safe, 4, 300, NO_INVINCIBLE)
+    expect(after.escapeCompleted).toBe(false)
+  })
+
+  it('赤→赤へ移動した後、開始エリアに戻って安全化した場合は escapeCompleted が立つ', () => {
+    const start = updateDangerTracking(initialTracking(), redAtAreas(4), 4, 0, NO_INVINCIBLE)
+    // 別の赤エリア 5 へ移動する (エピソード継続・その場ではボーナスなし)
+    const moved = updateDangerTracking(start, redAtAreas(5), 5, 100, NO_INVINCIBLE)
+    expect(moved.escapeCompleted).toBe(false)
+    expect(moved.redEpisodeActive).toBe(true)
+
+    // 開始エリア 4 に戻り、そのエリアが安全化したフレームでボーナスが立つ。
+    // この離脱は「開始エリアと異なるエリアへの移動」ではないため、
+    // エピソード中の移動 (赤→赤) の記録があって初めて立つ
+    const back = updateDangerTracking(moved, safe, 4, 200, NO_INVINCIBLE)
+    expect(back.escapeCompleted).toBe(true)
+    expect(back.redEpisodeActive).toBe(false)
+  })
+
+  it('赤から別の赤エリアへ移動した後も、エリアが赤くなってからの滞留満了で被弾する', () => {
+    // エリア 4 と 5 が同時に赤くなる。エリア 5 の redSince はプレイヤーが
+    // 居ない間も進む (滞留の基準は入場時刻ではなくエリアが赤くなった時刻)
+    const start = updateDangerTracking(initialTracking(), redAtAreas(4, 5), 4, 0, NO_INVINCIBLE)
+    expect(start.redSince[5]).toBe(0)
+
+    // 赤→赤の移動直後はまだ被弾しない
+    const moved = updateDangerTracking(start, redAtAreas(4, 5), 5, 100, NO_INVINCIBLE)
+    expect(moved.playerHit).toBe(false)
+    expect(moved.redEpisodeActive).toBe(true)
+
+    const justBefore = updateDangerTracking(
+      moved,
+      redAtAreas(4, 5),
+      5,
+      RED_GRACE_MS - 1,
+      NO_INVINCIBLE,
+    )
+    expect(justBefore.playerHit).toBe(false)
+
+    // エリア 5 が赤くなってから RED_GRACE_MS 到達で被弾する (入場は 100ms 時点)
+    const hit = updateDangerTracking(justBefore, redAtAreas(4, 5), 5, RED_GRACE_MS, NO_INVINCIBLE)
+    expect(hit.playerHit).toBe(true)
+    expect(hit.escapeCompleted).toBe(false)
+  })
+
+  it('被弾した後も同じ赤エリアに留まれば playerHit が返り続ける', () => {
+    const start = updateDangerTracking(initialTracking(), redAtAreas(4), 4, 0, NO_INVINCIBLE)
+    const hit = updateDangerTracking(start, redAtAreas(4), 4, RED_GRACE_MS, NO_INVINCIBLE)
+    expect(hit.playerHit).toBe(true)
+
+    // redSince は被弾で消えないため、次のフレーム以降も被弾が返り続ける
+    const stillHit = updateDangerTracking(hit, redAtAreas(4), 4, RED_GRACE_MS + 100, NO_INVINCIBLE)
+    expect(stillHit.playerHit).toBe(true)
+    const stillHit2 = updateDangerTracking(
+      stillHit,
+      redAtAreas(4),
+      4,
+      RED_GRACE_MS + 200,
+      NO_INVINCIBLE,
+    )
+    expect(stillHit2.playerHit).toBe(true)
+  })
+})
