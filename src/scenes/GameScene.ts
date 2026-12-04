@@ -171,6 +171,16 @@ this.addChild(this.uiLayer)
 this.input.attachPointer(this, VIEW_WIDTH, VIEW_HEIGHT)
 this.input.onAction(action => {
 if (!this.state || this.state.gameOver) return
+// UI 帯 (L 字の左帯・下帯) へのタップはエリア選択にしない。
+// プレイエリアの矩形の外側は無視する
+if (
+action.x < PLAY_AREA_LEFT ||
+action.x >= PLAY_AREA_RIGHT ||
+action.y < PLAY_AREA_TOP ||
+action.y >= PLAY_AREA_BOTTOM
+) {
+return
+}
 this.selectArea(areaFromPoint(action.x, action.y))
 this.drawMoveIndicator(action.x, action.y)
 })
