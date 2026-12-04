@@ -81,7 +81,12 @@ export type DangerTracking = {
 }
 
 export type DangerUpdate = DangerTracking & {
-  /** プレイヤーが赤エリアに RED_GRACE_MS 滞留し、被弾した */
+  /**
+   * プレイヤーが赤エリアに RED_GRACE_MS 滞留し、被弾した。
+   * 被弾後も redSince は消さないため、エリアが赤いままなら次のフレーム以降も
+   * playerHit は true を返し続ける (仕様)。GameScene 側は被弾で gameOver に
+   * なり、以後の update 自体が遮断されるので実害はない
+   */
   playerHit: boolean
   /** プレイヤーが被弾せずに赤エピソードを抜けた (神回避ボーナス対象) */
   escapeCompleted: boolean
@@ -125,12 +130,17 @@ export function updateDangerTracking(
     if (redSince[playerArea] === null) {
       redSince[playerArea] = nowMs
     }
-    // エリアが赤くなった時刻はプレイヤーの入場より前でもよい
-    // (滞留判定はエリア単位)。エピソードは「赤の中にいる間」全体で見る
+    // 滞留タイマーの基準は「エリアが赤くなった時刻」であって
+    // プレイヤーの入場時刻ではない (仕様として維持する)。
+    // notes の仕様文「赤くなったエリアに 1 秒後もいると被弾」に一致する:
+    // 赤くなってから 1 秒経ったエリアへ入った場合は入場直後に被弾しうる。
+    // エピソードは「赤の中にいる間」全体で見る
     redEpisodeActive = true
     if (nowMs - (redSince[playerArea] as number) >= RED_GRACE_MS) {
       playerHit = true
       redEpisodeActive = false
+      // redSince[playerArea] はここでは消さない。被弾後もエリアが赤い間は
+      // playerHit が返り続ける (DangerUpdate.playerHit のコメント参照)
     }
   } else {
     if (redEpisodeActive) escapeCompleted = true

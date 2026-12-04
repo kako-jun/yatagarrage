@@ -46,7 +46,7 @@ Application
 
 ## 被弾判定 (9 エリア AoE)
 
-現行の被弾判定は弾との直接接触ではなく、エリア単位の滞留で決まる。`GameScene.updateDanger()` が毎フレーム `src/game/danger.ts` の `computeAreaDanger(state.enemyBullets, state.enemies)` で各エリアの危険度 (実弾の位置・数・接近度 + 敵本体の寄与) を算出し、閾値 `DANGER_THRESHOLD` を超えたエリアを赤予告にする。プレイヤーの居るエリアが赤のまま `RED_GRACE_MS` (1000 ms) 経過すると被弾 (`player.alive = false`)。無敵期間 (`state.invincibleUntilMs`) の間は滞留タイマー自体を進めない (無敵中もタイマーが進んで無敵明けに即被弾する、ということはない)。無敵が明けてから `RED_GRACE_MS` の猶予が始まる。
+現行の被弾判定は弾との直接接触ではなく、エリア単位の滞留で決まる。`GameScene.updateDanger()` が毎フレーム `src/game/danger.ts` の `computeAreaDanger(state.enemyBullets, state.enemies)` で各エリアの危険度 (実弾の位置・数・接近度 + 敵本体の寄与) を算出し、閾値 `DANGER_THRESHOLD` を超えたエリアを赤予告にする。プレイヤーの居るエリアが赤のまま `RED_GRACE_MS` (1000 ms) 経過すると被弾 (`player.alive = false`)。滞留タイマーの基準は「エリアが赤くなった時刻」であってプレイヤーの入場時刻ではない (notes の仕様文「赤くなったエリアに 1 秒後もいると被弾」に一致する仕様として維持する)。無敵期間 (`state.invincibleUntilMs`) の間は滞留タイマー自体を進めない (無敵中もタイマーが進んで無敵明けに即被弾する、ということはない)。無敵が明けてから `RED_GRACE_MS` の猶予が始まる。なお `updateDangerTracking` は被弾後も `redSince` を消さないため、エリアが赤い間は `playerHit` を返し続けるが、GameScene 側は被弾で gameOver になり以後の更新が遮断される。
 
 `src/game/bulletVisual.ts` の `bulletHitboxRadius(size) = size * 0.55` は弾の「見た目のコア半径」で、花火風描画の濃いコアを判定相当の大きさとして見せるための描画専用の値。実際の被弾判定は上記のエリア滞留方式のみで、`bullet.radius` は判定には使われない。
 
