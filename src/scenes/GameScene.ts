@@ -118,7 +118,6 @@ private gravity: GravityField
 private background = new AerialBackground()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
-private gridLabels: Text[] = []
 private trailLayer = new TrailLayer()
 private entityGraphics = new Graphics()
 private uiLayer = new Container()
@@ -164,7 +163,6 @@ this.playLayer.addChild(this.gravity.container)
 this.playLayer.addChild(this.entityGraphics)
 this.playLayer.addChild(this.moveIndicator)
 
-this.buildGridLabels()
 this.buildUI()
 this.addChild(this.uiLayer)
 
@@ -402,26 +400,6 @@ this.nextScoreAt += 1000
 
 // -------------------------------------------------------------------- UI
 
-private buildGridLabels(): void {
-for (let i = 0; i < AREA_COUNT; i++) {
-const rect = areaRect(i)
-const label = new Text({
-text: String(areaNumber(i)),
-style: {
-fontFamily: 'sans-serif',
-fontSize: 22,
-fill: 0xffffff,
-fontWeight: 'bold',
-},
-})
-label.x = rect.x + 12
-label.y = rect.y + 8
-label.alpha = 0.45
-this.gridLabels.push(label)
-this.playLayer.addChild(label)
-}
-}
-
 private buildUI(): void {
 // L 字ニュース枠: 左縦帯 + 下横帯 (画面固定・背景が傾いても揺れない)
 const leftBar = new Graphics()
@@ -568,9 +546,6 @@ this.scoreText.text = `スコア: ${this.state.score}`
 const current = areaFromPoint(this.state.player.x, this.state.player.y)
 // v3: HUD にも危険の文字告知は出さない (赤い予告エリアが伝える)
 this.areaText.text = `エリア: ${areaNumber(current)}`
-for (let i = 0; i < AREA_COUNT; i++) {
-this.gridLabels[i].alpha = i === this.selectedArea? 0.95: 0.4
-}
 }
 
 private setNews(text: string, durationMs: number): void {
