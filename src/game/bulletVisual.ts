@@ -2,7 +2,7 @@ import { Graphics } from 'pixi.js'
 import type { Bullet } from '../types/GameState'
 
 /**
- * 花火の弾の見た目と当たり判定 (v9)。
+ * 花火の弾の見た目 (v9)。
  *
  * 見た目: ただの光る円ではなく「飛んでいる花火の火花」として描く。
  * - 中心の濃いコア (色つき・不透明) + 白熱の芯 … 判定相当として見せる部分
@@ -30,7 +30,7 @@ export function drawFireworkBullet(g: Graphics, bullet: Bullet, elapsedMs: numbe
   // 瞬き: 明るさと火花の長さが弾ごとに違う位相で揺れる
   const twinkle = 0.82 + 0.18 * Math.sin(elapsedMs * 0.02 + phase)
 
-  // ハロー (装飾。判定の外)
+  // ハロー (装飾。見た目のコアの外側)
   g.circle(x, y, size * 2).fill({ color, alpha: 0.13 })
   g.circle(x, y, size * 1.35).fill({ color, alpha: 0.16 })
 
@@ -44,7 +44,7 @@ export function drawFireworkBullet(g: Graphics, bullet: Bullet, elapsedMs: numbe
       .stroke({ width: 1.6, color, alpha: 0.75 * twinkle })
   }
 
-  // 子火花: 本体のすぐ外を回る小さな火花 3 つ (装飾。判定の外)
+  // 子火花: 本体のすぐ外を回る小さな火花 3 つ (装飾。見た目のコアの外側)
   for (let s = 0; s < 3; s++) {
     const a = -elapsedMs * 0.006 + phase + (s * Math.PI * 2) / 3
     const r = size * 1.05

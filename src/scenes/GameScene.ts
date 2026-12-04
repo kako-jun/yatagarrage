@@ -977,7 +977,7 @@ drawFireworkBullet(g, bullet, state.elapsedMs)
 
 /**
  * 八咫烏: ハロー + 地面の影 + 足元の脈動リング + 羽ばたく翼 + 体 + 金の嘴
- * + 当たり判定コア。
+ * + 中心の白点。
  * v8: 現在エリアをパネルで示すことはしない (パネルの色は危険/警告/選択先
  * の意味だけを保つ)。代わりにカラス自体の描画で「絶対に見失わない」こと
  * を担保する。暗いシルエットは明るい花火・赤パネル・写真背景のどこでも
@@ -1039,7 +1039,7 @@ g.circle(player.x, player.y - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
 g.poly([player.x - 2.5, player.y - 11, player.x + 2.5, player.y - 11, player.x, player.y - 17]).fill(
 { color: 0xffc933, alpha: blink},
 )
-// コア (判定点) と縁取り: 体の輪郭は明るいリムで強く縁取る (v8)
+// 中心の白点と縁取り: 体の輪郭は明るいリムで強く縁取る (v8)
 g.circle(player.x, player.y, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
 g.circle(player.x, player.y - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
 g.circle(player.x, player.y + 1, 3).fill({ color: 0xffffff, alpha: blink})
