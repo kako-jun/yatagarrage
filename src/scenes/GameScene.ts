@@ -9,7 +9,7 @@ areaIndexFromKeyCode,
 areaNumber,
 areaRect,
 } from '../game/areas'
-import { pickMicroOffset, planPath } from '../game/areaControl'
+import { pickMicroOffset, pickTransitOffset, planPath, replanTransit } from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
 import { clamp} from '../game/collision'
 import {
@@ -54,6 +54,15 @@ const CROW_MOVE_SPEED = 560
 /** エリア内マイクロ回避の移動速度 (px/s) */
 const CROW_MICRO_SPEED = 320
 const MICRO_SAMPLE_INTERVAL_MS = 120
+/** 移動中マイクロ回避 (追跡点の横オフセット) の再サンプル間隔 (ms) */
+const TRANSIT_SAMPLE_INTERVAL_MS = 120
+/**
+ * ウェイポイントまでこの距離 (px) を切ったら横オフセットを付けず直進する。
+ * 終点付近でオフセットに引かれて周回・震えを起こさないため
+ */
+const TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX = 72
+/** エリア選択フィードバック (選択エリアの枠フラッシュ) の表示時間 (ms) */
+const SELECTION_FLASH_MS = 500
 const SCORE_PER_SECOND = 10
 const ESCAPE_BONUS = 50
 
@@ -134,8 +143,14 @@ private captionBand!: Graphics
 private captionText!: Text
 private tickerText!: Text
 private tickerCopyWidth = 0
-private moveIndicator = new Graphics()
-private indicatorClearAt = 0
+/** 選択フィードバック: フラッシュ中のエリア index と表示期限 (ms) */
+private selectionFlashArea = -1
+private selectionFlashUntil = 0
+/** 移動中再計画の最終チェック時刻 (ms)。areaControl.replanTransit へ渡す */
+private lastReplanCheckMs = 0
+/** 移動中マイクロ回避の横オフセット (現在位置からの相対 px) */
+private transitOffset = { x: 0, y: 0 }
+private transitSampleAt = 0
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
@@ -162,7 +177,6 @@ this.playLayer.addChild(this.gridGraphics)
 this.playLayer.addChild(this.trailLayer.container)
 this.playLayer.addChild(this.gravity.container)
 this.playLayer.addChild(this.entityGraphics)
-this.playLayer.addChild(this.moveIndicator)
 
 this.buildUI()
 this.addChild(this.uiLayer)
@@ -182,7 +196,6 @@ action.y >= PLAY_AREA_BOTTOM
 return
 }
 this.selectArea(areaFromPoint(action.x, action.y))
-this.drawMoveIndicator(action.x, action.y)
 })
 
 // テンキー / 数字キー: キーの数字 = エリア表示番号
@@ -213,14 +226,17 @@ state.redEpisodeMoved = false
 // 新規 state (elapsedMs = 0) では従来通り 1000 になる
 state.nextScoreAt = state.elapsedMs + 1000
 this.microSampleAt = 0
-this.indicatorClearAt = 0
+this.selectionFlashArea = -1
+this.selectionFlashUntil = 0
+this.lastReplanCheckMs = 0
+this.transitOffset = { x: 0, y: 0 }
+this.transitSampleAt = 0
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
 this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
-this.moveIndicator.clear()
 this.entityGraphics.clear()
 this.updateUI()
 // 開始直後は「何が出現したか」をニュースとして短く出す
@@ -246,7 +262,6 @@ this.updateDanger()
 this.updateSurvivalScore()
 this.updateTrailsAndDraw()
 this.drawGrid()
-this.tickIndicators()
 this.updateNewsAndCaptions()
 this.updateUI()
 
@@ -267,6 +282,15 @@ const player = this.state.player
 this.state.selectedArea = index
 this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
+// 移動中再計画のチェック基準と横オフセットは選択のたびに初期化する
+this.lastReplanCheckMs = this.state.elapsedMs
+this.transitOffset = { x: 0, y: 0 }
+this.transitSampleAt = 0
+// 選択フィードバックは「タップした点」ではなく「選択したエリア」に出す。
+// テンキー選択でも同じフィードバックになるよう、ポインタ側ではなく
+// selectArea の中で立てる (drawGrid が期限まで枠を明るく光らせる)
+this.selectionFlashArea = index
+this.selectionFlashUntil = this.state.elapsedMs + SELECTION_FLASH_MS
 }
 
 private updatePlayerMovement(deltaMs: number): void {
@@ -276,6 +300,21 @@ const player = this.state.player
 const startX = player.x
 const startY = player.y
 
+if (this.state.path.length > 0) {
+// 移動中の継続再計画: 選択時の弾スナップショットで組んだ経路を
+// 盲従せず、現在の弾で残り経路を評価し直す。目標エリアは不変。
+// 判定 (間隔・危険検知・差し替えマージン) は areaControl.replanTransit
+const replan = replanTransit(
+{ x: player.x, y: player.y },
+this.state.path,
+this.state.selectedArea,
+this.state.enemyBullets,
+this.state.elapsedMs,
+this.lastReplanCheckMs,
+)
+this.state.path = replan.path
+this.lastReplanCheckMs = replan.nextCheckMs
+}
 if (this.state.path.length > 0) {
 const target = this.state.path[0]
 const dx = target.x - player.x
@@ -287,8 +326,22 @@ player.x = target.x
 player.y = target.y
 this.state.path.shift()
 } else {
-player.x += (dx / dist) * step
-player.y += (dy / dist) * step
+// 移動中マイクロ回避: 追跡点を近くの弾から横へずらし、弾の間を
+// 縫うように進む。ウェイポイントの間近ではずらさない (周回防止)
+if (this.state.elapsedMs - this.transitSampleAt >= TRANSIT_SAMPLE_INTERVAL_MS) {
+this.transitSampleAt = this.state.elapsedMs
+this.transitOffset = pickTransitOffset({ x: player.x, y: player.y }, this.state.enemyBullets)
+}
+const off = dist > TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX ? this.transitOffset : { x: 0, y: 0 }
+const aimX = target.x + off.x
+const aimY = target.y + off.y
+const adx = aimX - player.x
+const ady = aimY - player.y
+const adist = Math.hypot(adx, ady)
+if (adist > 0.5) {
+player.x += (adx / adist) * step
+player.y += (ady / adist) * step
+}
 }
 } else {
 // エリア内マイクロ回避: 中心付近で最も弾道から遠いオフセットへ寄り続ける
@@ -765,6 +818,19 @@ color: 0xffffff,
 alpha: 0.1,
 })
 }
+// 選択直後のフラッシュ: 選択エリアの枠と面を短時間だけ明るくし、
+// SELECTION_FLASH_MS かけてフェードさせる (選択フィードバックは
+// タップ座標の点ではなくエリア面で出す)
+if (i === this.selectionFlashArea && state.elapsedMs < this.selectionFlashUntil) {
+const fade = 1 - (this.selectionFlashUntil - state.elapsedMs) / SELECTION_FLASH_MS
+const glow = 1 - fade
+g.rect(rect.x, rect.y, rect.width, rect.height).fill({ color: COLORS.player, alpha: 0.22 * glow })
+g.rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2).stroke({
+width: 3.5,
+color: COLORS.player,
+alpha: 0.35 + 0.65 * glow,
+})
+}
 // 自機が赤エリアにいる間、残り猶予を上端バーで示す
 if (i === playerArea && state.redSince[i]!== null) {
 const remain = 1 - (state.elapsedMs - (state.redSince[i] as number)) / RED_GRACE_MS
@@ -1072,16 +1138,4 @@ g.circle(enemy.x, enemy.y, enemy.radius * 0.62).fill({ color: COLORS.enemy})
 g.circle(enemy.x, enemy.y, enemy.radius * 0.3).fill({ color: 0xffd166})
 }
 
-private drawMoveIndicator(x: number, y: number): void {
-this.moveIndicator.clear()
-this.moveIndicator.circle(x, y, 20).fill({ color: COLORS.moveIndicator, alpha: 0.3})
-this.indicatorClearAt = (this.state?.elapsedMs?? 0) + 500
-}
-
-private tickIndicators(): void {
-if (!this.state) return
-if (this.state.elapsedMs >= this.indicatorClearAt) {
-this.moveIndicator.clear()
-}
-}
 }
