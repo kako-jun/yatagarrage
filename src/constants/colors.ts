@@ -10,6 +10,8 @@ export const COLORS = {
   trail: 0xffffff,
   moveIndicator: 0x66ff66,
   shootIndicator: 0xff66ff,
+  newsNavy: 0x0a1430,
+  newsRed: 0xd81f26,
   gravityAlpha: 0x66d9ff,
   gravityBeta: 0xff8ad9,
   gravityGamma: 0x86ffad,

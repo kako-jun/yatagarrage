@@ -7,6 +7,8 @@
 
 ## ゲーム機能
 
+- [x] スマホ操作の再設計案 (9 エリア + FF14 風 AoE 予告) を実装 — テンキー 1〜9 / タップでエリア選択、カラスは弾を避ける経路で自動移動 + エリア内マイクロ回避、危険度は実際の弾の位置・数・接近から算出 (`src/game/areas.ts` / `src/game/danger.ts`)、赤エリアに 1 秒滞留で被弾。自由移動 + 自機ショットは廃止 (弾幕パターン・重力場はそのまま再利用)
+- [x] 演出: 航空写真風の手続き生成背景 + 疑似 3D 視点移動 (真上⇔斜め、背景レイヤーのみ)、L 字ニュース枠 + 字幕 + テロップ (`src/game/AerialBackground.ts` / GameScene UI)
 - [x] 旧 Phaser 版にあった Debug シーン (35 パターン個別発射 UI + 重力源 ON/OFF) を PixiJS で復元 — `src/scenes/DebugScene.ts`。タイトル右下「Debug Mode」から遷移
 - [ ] Debug シーンに重力源強度スライダ追加 (旧版にはあったが未移植)
 - [ ] BGM / 効果音 (`repos/private/notes/.agasteer/notes/dev/yatagarrage.md` に Udio プロンプト掲載)
