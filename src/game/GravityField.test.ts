@@ -45,6 +45,44 @@ describe('GravityField.applyTo', () => {
   })
 })
 
+describe('GravityField marker visibility (gravity-source orbs)', () => {
+  const markerVisibilities = (field: GravityField): boolean[] =>
+    field.container.children.map((child) => (child as { visible: boolean }).visible)
+
+  it('shows orbs by default (DebugScene behaviour)', () => {
+    const field = new GravityField({ configs: singleSource })
+    expect(markerVisibilities(field)).toEqual([true])
+  })
+
+  it('hides orbs when showMarkers is false (normal game)', () => {
+    const field = new GravityField({ configs: singleSource, showMarkers: false })
+    expect(markerVisibilities(field)).toEqual([false])
+  })
+
+  it('still applies gravity when orbs are hidden (display-only change)', () => {
+    const field = new GravityField({ configs: singleSource, showMarkers: false })
+    const bullet = makeBullet()
+    field.applyTo(bullet, 16)
+    expect(bullet.vx).toBeGreaterThan(0)
+    expect(bullet.vy).toBeGreaterThan(0)
+  })
+
+  it('does not reveal hidden orbs when gravity is toggled back on', () => {
+    const field = new GravityField({ configs: singleSource, showMarkers: false })
+    field.setEnabled(false)
+    field.setEnabled(true)
+    expect(markerVisibilities(field)).toEqual([false])
+  })
+
+  it('toggles orb visibility with setEnabled when markers are shown', () => {
+    const field = new GravityField({ configs: singleSource })
+    field.setEnabled(false)
+    expect(markerVisibilities(field)).toEqual([false])
+    field.setEnabled(true)
+    expect(markerVisibilities(field)).toEqual([true])
+  })
+})
+
 describe('GravityField.update', () => {
   it('does nothing when disabled', () => {
     const orbitingSource: GravitySourceConfig[] = [

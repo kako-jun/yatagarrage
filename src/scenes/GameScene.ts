@@ -146,7 +146,9 @@ private captionVisible = false
 constructor() {
 super()
 this.input = new Input()
-this.gravity = new GravityField()
+// 重力源のたま（オーブ）はデバッグ／弾幕実験モード専用の表示。
+// 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
+this.gravity = new GravityField({ showMarkers: false })
 
 this.addChild(this.background.container)
 this.addChild(this.playLayer)

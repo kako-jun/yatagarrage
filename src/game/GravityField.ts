@@ -52,6 +52,14 @@ const defaultConfigs = (): GravitySourceConfig[] => [
 export type GravityFieldOptions = {
   center?: { x: number; y: number }
   configs?: GravitySourceConfig[]
+  /**
+   * Whether the gravity-source orbs (markers) are drawn.
+   * The orbs are a debug / danmaku-experiment visual: they must only be
+   * shown in DebugScene. The normal game passes `false`. This affects
+   * display only — gravity itself (update/applyTo) is unchanged.
+   * Defaults to `true` so DebugScene keeps its current behaviour.
+   */
+  showMarkers?: boolean
 }
 
 export class GravityField {
@@ -61,16 +69,19 @@ export class GravityField {
   private elapsed = 0
   private readonly centerX: number
   private readonly centerY: number
+  private readonly showMarkers: boolean
 
   constructor(options: GravityFieldOptions = {}) {
     const configs = options.configs ?? defaultConfigs()
     this.centerX = options.center?.x ?? VIEW_WIDTH / 2
     this.centerY = options.center?.y ?? VIEW_HEIGHT / 2
+    this.showMarkers = options.showMarkers ?? true
     for (const config of configs) {
       const marker = new Graphics()
       this.drawMarker(marker, config.color, config.size, 1)
       marker.x = this.centerX
       marker.y = this.centerY
+      marker.visible = this.showMarkers
       this.container.addChild(marker)
 
       this.sources.push({
@@ -86,7 +97,8 @@ export class GravityField {
   setEnabled(value: boolean): void {
     this.enabled = value
     for (const source of this.sources) {
-      source.marker.visible = value
+      // Toggling gravity must never reveal orbs that the scene opted out of.
+      source.marker.visible = value && this.showMarkers
     }
   }
 
