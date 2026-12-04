@@ -306,6 +306,8 @@ private updatePlayerMovement(deltaMs: number): void {
 if (!this.state) return
 const dt = deltaMs / 1000
 const player = this.state.player
+const startX = player.x
+const startY = player.y
 
 if (this.path.length > 0) {
 const target = this.path[0]
@@ -343,6 +345,18 @@ player.y += (dy / dist) * move
 
 player.x = clamp(player.x, PLAY_AREA_LEFT + player.radius, PLAY_AREA_RIGHT - player.radius)
 player.y = clamp(player.y, PLAY_AREA_TOP + player.radius, PLAY_AREA_BOTTOM - player.radius)
+
+// 実効速度を書き戻す: 自動移動 (経路追従・マイクロ回避とも) は位置を
+// 直接書き換えるため、このままでは player.vx/vy が常に 0 になり、
+// 偏差撃ち (パターン 30) が静止目標前提になってしまう。実変位 / dt を
+// 速度として記録し、静止しているフレームでは 0 に落ちるようにする
+if (dt > 0) {
+player.vx = (player.x - startX) / dt
+player.vy = (player.y - startY) / dt
+} else {
+player.vx = 0
+player.vy = 0
+}
 }
 
 private pickMicroOffset(): { x: number; y: number} {
