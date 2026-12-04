@@ -1,7 +1,7 @@
 # Yatagarrage — 開発者向け index
 
-PixiJS 8 + Vite + TypeScript で作るブラウザ弾幕シューティング。
-八咫烏 (カラス天狗) が花火 (敵) を撃ち落とす。React / Phaser / Tailwind 等の依存は無し。
+PixiJS 8 + Vite + TypeScript で作るブラウザゲーム。
+八咫烏 (カラス) が花火大会の上空を飛び、9 エリアの AoE 予告を読みながら安全エリアへ自動移動して花火 (敵) の弾幕をしのぐ。自機の射撃は無い。React / Phaser / Tailwind 等の依存は無し。
 
 ## ドキュメント
 
@@ -17,7 +17,7 @@ PixiJS 8 + Vite + TypeScript で作るブラウザ弾幕シューティング。
 - **Vite 6** — 開発サーバ + 本番ビルド
 - **TypeScript 5** — strict
 - **ESLint 9 / Prettier 3** — 品質管理
-- **Vitest 2** — 80 件のユニットテスト (`patterns/`, `GravityField`, `Input`, `GameState`)
+- **Vitest 2** — 141 件のユニットテスト (`patterns/`, `GravityField`, `Input`, `GameState`, `areas`, `danger`, `bulletBehaviors`, `bulletVisual`, `collision`, `inkMeasure`)
 
 ## ディレクトリ構成
 
@@ -27,7 +27,10 @@ src/
 ├── constants/colors.ts     # カラーパレット
 ├── types/GameState.ts      # GameState 型 + createInitialGameState
 ├── scenes/                 # Title / Game / GameOver / Debug + SceneManager
+├── assets/                 # 生成した航空写真プレート等の画像素材
 └── game/                   # GravityField / Input / Trail / patterns/
+                            # areas (9エリア幾何) / danger (危険度算出) / AerialBackground (背景プレート)
+                            # bulletVisual (花火弾の描画と判定) / inkMeasure (スーパーのインク測定)
 ```
 
 詳細は [docs/architecture.md](./docs/architecture.md) を参照。
