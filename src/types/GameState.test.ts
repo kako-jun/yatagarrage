@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createInitialGameState,
   PLAY_AREA_BOTTOM,
+  PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
   PLAY_AREA_RIGHT,
   VIEW_HEIGHT,
@@ -55,5 +56,15 @@ describe('view constants', () => {
   it('reserves a left UI band and a bottom UI band', () => {
     expect(PLAY_AREA_LEFT).toBeGreaterThan(0)
     expect(PLAY_AREA_BOTTOM).toBeLessThan(VIEW_HEIGHT)
+  })
+
+  it('PLAY_AREA_CENTER_X is the center of the play area (currently 430)', () => {
+    expect(PLAY_AREA_CENTER_X).toBe((PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2)
+    expect(PLAY_AREA_CENTER_X).toBe(430)
+  })
+
+  it('PLAY_AREA_CENTER_X is not the whole-view center (400)', () => {
+    // ニューススーパーは画面全体ではなく映像エリアの中央に置く
+    expect(PLAY_AREA_CENTER_X).not.toBe(VIEW_WIDTH / 2)
   })
 })

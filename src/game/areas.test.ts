@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { PLAY_AREA_LEFT, PLAY_AREA_TOP } from '../types/GameState'
+import { PLAY_AREA_LEFT, PLAY_AREA_RIGHT, PLAY_AREA_TOP } from '../types/GameState'
 import {
   areaCenter,
   areaFromPoint,
   areaIndexFromKeyCode,
   areaNumber,
   areaRect,
+  areaWidth,
   indexFromNumber,
 } from './areas'
 
 describe('areas', () => {
   it('表示番号はテンキー配置 (上段 7 8 9 / 下段 1 2 3)', () => {
     expect(areaNumber(0)).toBe(7) // 左上
+    expect(areaNumber(1)).toBe(8) // 上段中央
     expect(areaNumber(2)).toBe(9) // 右上
+    expect(areaNumber(3)).toBe(4) // 中段左
     expect(areaNumber(4)).toBe(5) // 中央
+    expect(areaNumber(5)).toBe(6) // 中段右
     expect(areaNumber(6)).toBe(1) // 左下
+    expect(areaNumber(7)).toBe(2) // 下段中央
     expect(areaNumber(8)).toBe(3) // 右下
   })
 
@@ -32,6 +37,30 @@ describe('areas', () => {
     expect(areaIndexFromKeyCode('Numpad5')).toBe(4)
     expect(areaIndexFromKeyCode('ArrowLeft')).toBeNull()
     expect(areaIndexFromKeyCode('Digit0')).toBeNull()
+  })
+
+  it('キーコード Digit1-9 / Numpad1-9 全18コードが正しい index に写る', () => {
+    // 表示番号 → index (テンキー配置: 7 8 9 / 4 5 6 / 1 2 3)
+    const expectedByNumber: Record<number, number> = {
+      1: 6,
+      2: 7,
+      3: 8,
+      4: 3,
+      5: 4,
+      6: 5,
+      7: 0,
+      8: 1,
+      9: 2,
+    }
+    for (const [num, index] of Object.entries(expectedByNumber)) {
+      expect(areaIndexFromKeyCode(`Digit${num}`)).toBe(index)
+      expect(areaIndexFromKeyCode(`Numpad${num}`)).toBe(index)
+    }
+  })
+
+  it('数字なし・空のキーコードは null (エリアに写らない)', () => {
+    expect(areaIndexFromKeyCode('')).toBeNull()
+    expect(areaIndexFromKeyCode('Numpad')).toBeNull()
   })
 
   it('中心と矩形がプレイエリア内に収まる', () => {
@@ -53,4 +82,30 @@ describe('areas', () => {
     expect(areaFromPoint(-100, -100)).toBe(0)
     expect(areaFromPoint(10000, 10000)).toBe(8)
   })
+
+  it('右端ちょうど (x = PLAY_AREA_RIGHT) は列クランプで右列になる', () => {
+    // floor((800 - 60) / areaWidth) = 3 になるため、クランプが無いと範囲外の列になる
+    expect(areaFromPoint(PLAY_AREA_RIGHT, areaCenter(2).y)).toBe(2)
+    expect(areaFromPoint(PLAY_AREA_RIGHT, areaCenter(5).y)).toBe(5)
+    expect(areaFromPoint(PLAY_AREA_RIGHT, areaCenter(8).y)).toBe(8)
+  })
+
+  it('列境界ちょうどでは次列を返し、境界の前後でも列が正しい', () => {
+    // PLAY_AREA_LEFT + areaWidth は浮動小数の丸めで (x - LEFT) / areaWidth が
+    // 1 未満 (0.9999999999999999) になるため、実装の式上で境界になる最小の
+    // 値 = その和の 1 ULP 上を境界として構成する
+    const boundaryX = nextUp(PLAY_AREA_LEFT + areaWidth())
+    const y = areaCenter(0).y // 上段の行
+    expect(areaFromPoint(boundaryX - 1, y)).toBe(0)
+    expect(areaFromPoint(boundaryX, y)).toBe(1)
+    expect(areaFromPoint(boundaryX + 1, y)).toBe(1)
+  })
 })
+
+/** 浮動小数 x の 1 ULP 上の値を返す */
+function nextUp(x: number): number {
+  const view = new DataView(new ArrayBuffer(8))
+  view.setFloat64(0, x)
+  view.setBigUint64(0, view.getBigUint64(0) + 1n)
+  return view.getFloat64(0)
+}
