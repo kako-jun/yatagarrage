@@ -8,7 +8,6 @@ export const COLORS = {
   enemy: 0xff3344,
   enemyBullet: 0xff66ff,
   trail: 0xffffff,
-  moveIndicator: 0x66ff66,
   shootIndicator: 0xff66ff,
   newsNavy: 0x0a1430,
   newsRed: 0xd81f26,
