@@ -96,6 +96,14 @@ export const REPLAN_DANGER_CLEARANCE_PX = 48
  * (微差での差し替えは進路の震えになるため)。
  */
 export const REPLAN_SCORE_MARGIN = 24
+/**
+ * 危険検知による即時再計画の最小間隔 (ms)。危険が続く間も planPath を
+ * 毎フレーム回さないための間引きで、連続する危険時再計画どうしの間に
+ * だけ効く。危険の「初回」検知は前回値が無い (null) ため常に対象になり、
+ * 即応性は落とさない。候補が現在経路より良い場合だけ採用する (M1 ガード)
+ * ことと合わせ、危険が解けない配置でも経路が往復することはない。
+ */
+export const REPLAN_DANGER_MIN_INTERVAL_MS = 100
 
 export type TransitReplan = {
   /** 採用する残り経路。差し替えなければ currentPath そのもの */
@@ -108,6 +116,12 @@ export type TransitReplan = {
    * 次フレームの lastCheckMs として渡す
    */
   nextCheckMs: number
+  /**
+   * 危険時再計画を最後に行った時刻 (ms)。危険時再計画 (planPath の実行)
+   * を行った場合は nowMs、それ以外は lastDangerReplanMs のまま。
+   * 呼び出し側はこれを保持し、次フレームの lastDangerReplanMs として渡す
+   */
+  nextDangerReplanMs: number | null
 }
 
 function routesEqual(a: Vec2[], b: Vec2[]): boolean {
@@ -121,10 +135,17 @@ function routesEqual(a: Vec2[], b: Vec2[]): boolean {
  * 選択時に一度だけ組んだ経路は、その後に出現・移動・重力で曲がった
  * 弾を一切反映しない。そこで移動中も現在の弾で残り経路を評価する:
  * - 残り経路のクリアランスが REPLAN_DANGER_CLEARANCE_PX 未満なら
- *   間隔を待たず即座に再計画し、新経路を無条件で採用する
+ *   定期間隔を待たず即座に再計画する。ただし連続する危険時再計画の
+ *   間には REPLAN_DANGER_MIN_INTERVAL_MS の最小間隔を置く (初回検知は
+ *   前回値が無いので常に即時)。採用は候補が現在経路より良い場合だけ:
+ *   planPath の候補は現在位置から組むのに対し現在経路の残りは古い位置
+ *   から組んだものなので、候補の最良が現在経路の残りより悪いことも
+ *   あり、無条件採用すると危険な状況でかえって悪化する (M1)
  * - そうでなくても REPLAN_INTERVAL_MS ごとに再計画し、スコアが
  *   REPLAN_SCORE_MARGIN を超えて改善する場合だけ差し替える
  * 目標エリアは変えない (goal は常に targetIndex の中心)。
+ *
+ * lastDangerReplanMs は危険時再計画を最後に行った時刻 (未実施なら null)。
  */
 export function replanTransit(
   pos: Vec2,
@@ -133,27 +154,64 @@ export function replanTransit(
   bullets: DangerSource[],
   nowMs: number,
   lastCheckMs: number,
+  lastDangerReplanMs: number | null = null,
 ): TransitReplan {
   if (currentPath.length === 0) {
-    return { path: currentPath, replanned: false, nextCheckMs: lastCheckMs }
+    return {
+      path: currentPath,
+      replanned: false,
+      nextCheckMs: lastCheckMs,
+      nextDangerReplanMs: lastDangerReplanMs,
+    }
   }
-  const dangerous = routeClearance(pos, currentPath, bullets) < REPLAN_DANGER_CLEARANCE_PX
+  const currentClearance = routeClearance(pos, currentPath, bullets)
+  const dangerous = currentClearance < REPLAN_DANGER_CLEARANCE_PX
   const due = nowMs - lastCheckMs >= REPLAN_INTERVAL_MS
-  if (!dangerous && !due) {
-    return { path: currentPath, replanned: false, nextCheckMs: lastCheckMs }
+  // 危険時再計画の対象か: 危険で、かつ前回の危険時再計画から最小間隔が
+  // 経っている (初回は lastDangerReplanMs が null なので常に対象)
+  const dangerDue =
+    dangerous &&
+    (lastDangerReplanMs === null || nowMs - lastDangerReplanMs >= REPLAN_DANGER_MIN_INTERVAL_MS)
+  if (!dangerDue && !due) {
+    return {
+      path: currentPath,
+      replanned: false,
+      nextCheckMs: lastCheckMs,
+      nextDangerReplanMs: lastDangerReplanMs,
+    }
   }
   const candidate = planPath(pos, targetIndex, bullets)
+  // 危険時再計画として planPath を回した場合は、その時刻を記録して
+  // 次回までの最小間隔の起点にする (採用しなかった場合も含む)
+  const dangerReplanMs = dangerDue ? nowMs : lastDangerReplanMs
   if (routesEqual(candidate, currentPath)) {
-    return { path: currentPath, replanned: false, nextCheckMs: nowMs }
+    return {
+      path: currentPath,
+      replanned: false,
+      nextCheckMs: nowMs,
+      nextDangerReplanMs: dangerReplanMs,
+    }
   }
-  if (dangerous) {
-    return { path: candidate, replanned: true, nextCheckMs: nowMs }
+  const currentScore = scoreRoute(pos, currentPath, bullets)
+  const candidateScore = scoreRoute(pos, candidate, bullets)
+  if (dangerDue) {
+    // M1 ガード: クリアランスとスコアの両方で現在経路を上回る候補だけを
+    // 採用する。どちらか一方でも悪化する候補は採らない
+    const better =
+      routeClearance(pos, candidate, bullets) > currentClearance && candidateScore > currentScore
+    return better
+      ? { path: candidate, replanned: true, nextCheckMs: nowMs, nextDangerReplanMs: dangerReplanMs }
+      : {
+          path: currentPath,
+          replanned: false,
+          nextCheckMs: nowMs,
+          nextDangerReplanMs: dangerReplanMs,
+        }
   }
-  const improved =
-    scoreRoute(pos, candidate, bullets) > scoreRoute(pos, currentPath, bullets) + REPLAN_SCORE_MARGIN
+  const improved = candidateScore > currentScore + REPLAN_SCORE_MARGIN
   return improved
-    ? { path: candidate, replanned: true, nextCheckMs: nowMs }
-    : { path: currentPath, replanned: false, nextCheckMs: nowMs }
+    ? { path: candidate, replanned: true, nextCheckMs: nowMs, nextDangerReplanMs: dangerReplanMs }
+    : { path: currentPath, replanned: false, nextCheckMs: nowMs, nextDangerReplanMs: dangerReplanMs }
 }
 
 /**
@@ -166,30 +224,86 @@ export const TRANSIT_THREAT_CLEARANCE_PX = 96
 export const TRANSIT_OFFSET_MAX_PX = 56
 
 /**
- * 移動中のマイクロ回避: 追跡点へ付ける横オフセット (現在位置からの相対 px)。
- * pickMicroOffset と同じ流儀で、現在位置の周囲の候補格子 (各軸 ±56px)
- * のうち弾道クリアランスが最大になる点を選ぶ。脅威が無ければ 0 を返し、
- * 追跡は素直にウェイポイントへ向かう。オフセットは各軸 ±56px 以内に
- * 収まるため、プレイエリアのクランプと合わせても経路から大きく外れない。
+ * 移動中オフセットの差し替えに必要なスコア改善幅 (ヒステリシス)。
+ * 再サンプル (120ms ごと) のたびに最良候補へ乗り換えると、左右対称に
+ * 近い弾配置で符号が反転し続けて蛇行する。前回オフセットのスコアを
+ * これより上回らない候補には乗り換えない (REPLAN_SCORE_MARGIN と同じ
+ * 「微差では差し替えない」流儀)。
  */
-export function pickTransitOffset(pos: Vec2, bullets: DangerSource[]): Vec2 {
-  if (bullets.length === 0) return { x: 0, y: 0 }
-  if (trajectoryClearance(pos.x, pos.y, bullets, 0.8) >= TRANSIT_THREAT_CLEARANCE_PX) {
-    return { x: 0, y: 0 }
+export const TRANSIT_OFFSET_HYSTERESIS = 12
+
+/**
+ * オフセット候補のスコア: 現在位置と追跡点 (ウェイポイント) の両方に
+ * オフセットを付けた点のクリアランスのうち小さい方 (170px で頭打ち)
+ * から、オフセット量のペナルティを引いたもの。
+ * オフセットは GameScene 側では追跡点へ付けられるため、現在位置だけを
+ * 評価すると「実際に操舵される点」が未評価になる (S2)。両点を評価し、
+ * 悪い方に律速させることで、どちらの点も弾に近づかないオフセットを選ぶ。
+ */
+function transitOffsetScore(pos: Vec2, waypoint: Vec2 | undefined, off: Vec2, bullets: DangerSource[]): number {
+  let clearance = trajectoryClearance(pos.x + off.x, pos.y + off.y, bullets, 0.8)
+  if (waypoint) {
+    clearance = Math.min(clearance, trajectoryClearance(waypoint.x + off.x, waypoint.y + off.y, bullets, 0.8))
   }
+  return Math.min(clearance, 170) - Math.hypot(off.x, off.y) * 0.18
+}
+
+/**
+ * 移動中のマイクロ回避: 追跡点へ付ける横オフセット (現在位置からの相対 px)。
+ * pickMicroOffset と同じ流儀で、現在位置の周囲の候補格子 (各軸
+ * ±TRANSIT_OFFSET_MAX_PX) のうち弾道クリアランスが最大になる点を選ぶ。
+ * 脅威が無ければ 0 を返し、追跡は素直にウェイポイントへ向かう。
+ * オフセットは各軸 ±TRANSIT_OFFSET_MAX_PX 以内に収まるため、
+ * プレイエリアのクランプと合わせても経路から大きく外れない。
+ *
+ * waypoint を渡すと、オフセットが実際に付けられる追跡点側の
+ * クリアランスも評価に含める (S2 (1))。prevOffset を渡すとヒステリシスが
+ * 効き、新候補が TRANSIT_OFFSET_HYSTERESIS を超えて良くならない限り
+ * 前回オフセットを維持する (S2 (2))。
+ */
+export function pickTransitOffset(
+  pos: Vec2,
+  bullets: DangerSource[],
+  waypoint?: Vec2,
+  prevOffset?: Vec2,
+): Vec2 {
+  if (bullets.length === 0) return { x: 0, y: 0 }
+  const threatened =
+    trajectoryClearance(pos.x, pos.y, bullets, 0.8) < TRANSIT_THREAT_CLEARANCE_PX ||
+    (waypoint !== undefined &&
+      trajectoryClearance(waypoint.x, waypoint.y, bullets, 0.8) < TRANSIT_THREAT_CLEARANCE_PX)
+  if (!threatened) return { x: 0, y: 0 }
+  // 候補格子は TRANSIT_OFFSET_MAX_PX から導出する (定数とコードの乖離防止)
+  const steps = [-1, -0.5, 0, 0.5, 1].map((f) => f * TRANSIT_OFFSET_MAX_PX)
   let best = { x: 0, y: 0 }
   let bestScore = Number.NEGATIVE_INFINITY
-  for (const ox of [-56, -28, 0, 28, 56]) {
-    for (const oy of [-56, -28, 0, 28, 56]) {
-      const clearance = Math.min(trajectoryClearance(pos.x + ox, pos.y + oy, bullets, 0.8), 170)
-      const score = clearance - Math.hypot(ox, oy) * 0.18
+  for (const ox of steps) {
+    for (const oy of steps) {
+      const score = transitOffsetScore(pos, waypoint, { x: ox, y: oy }, bullets)
       if (score > bestScore) {
         bestScore = score
         best = { x: ox, y: oy }
       }
     }
   }
+  if (prevOffset && (prevOffset.x !== best.x || prevOffset.y !== best.y)) {
+    const prevScore = transitOffsetScore(pos, waypoint, prevOffset, bullets)
+    if (bestScore <= prevScore + TRANSIT_OFFSET_HYSTERESIS) return { ...prevOffset }
+  }
   return best
+}
+
+/**
+ * ウェイポイントまでこの距離 (px) を切ったら横オフセットを付けず直進する。
+ * 終点付近でオフセットに引かれて周回・震えを起こさないため。
+ * 判定は純粋関数 effectiveTransitOffset に寄せ、配線側 (GameScene) は
+ * 結果を使うだけにする (S3)
+ */
+export const TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX = 72
+
+/** 距離に応じて有効な移動中オフセットを返す (カットオフ以内では 0) */
+export function effectiveTransitOffset(offset: Vec2, waypointDistPx: number): Vec2 {
+  return waypointDistPx > TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX ? offset : { x: 0, y: 0 }
 }
 
 /**

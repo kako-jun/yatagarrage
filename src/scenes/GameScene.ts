@@ -9,7 +9,13 @@ areaIndexFromKeyCode,
 areaNumber,
 areaRect,
 } from '../game/areas'
-import { pickMicroOffset, pickTransitOffset, planPath, replanTransit } from '../game/areaControl'
+import {
+effectiveTransitOffset,
+pickMicroOffset,
+pickTransitOffset,
+planPath,
+replanTransit,
+} from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
 import { clamp} from '../game/collision'
 import {
@@ -56,11 +62,8 @@ const CROW_MICRO_SPEED = 320
 const MICRO_SAMPLE_INTERVAL_MS = 120
 /** 移動中マイクロ回避 (追跡点の横オフセット) の再サンプル間隔 (ms) */
 const TRANSIT_SAMPLE_INTERVAL_MS = 120
-/**
- * ウェイポイントまでこの距離 (px) を切ったら横オフセットを付けず直進する。
- * 終点付近でオフセットに引かれて周回・震えを起こさないため
- */
-const TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX = 72
+// ウェイポイント間近でオフセットを切る距離 (72px) の判定は
+// areaControl.effectiveTransitOffset (純粋関数) に寄せた
 /** エリア選択フィードバック (選択エリアの枠フラッシュ) の表示時間 (ms) */
 const SELECTION_FLASH_MS = 500
 const SCORE_PER_SECOND = 10
@@ -148,6 +151,8 @@ private selectionFlashArea = -1
 private selectionFlashUntil = 0
 /** 移動中再計画の最終チェック時刻 (ms)。areaControl.replanTransit へ渡す */
 private lastReplanCheckMs = 0
+/** 危険時再計画を最後に行った時刻 (ms)。未実施なら null (初回検知は即時) */
+private lastDangerReplanMs: number | null = null
 /** 移動中マイクロ回避の横オフセット (現在位置からの相対 px) */
 private transitOffset = { x: 0, y: 0 }
 private transitSampleAt = 0
@@ -228,9 +233,13 @@ state.nextScoreAt = state.elapsedMs + 1000
 this.microSampleAt = 0
 this.selectionFlashArea = -1
 this.selectionFlashUntil = 0
-this.lastReplanCheckMs = 0
+// 再計画・横オフセットの時刻基準も nextScoreAt と同様に復元された
+// 経過時刻から導出する。0 に戻すと復元 state で初回フレームに
+// 不要な再計画・再サンプルが走る
+this.lastReplanCheckMs = state.elapsedMs
+this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
-this.transitSampleAt = 0
+this.transitSampleAt = state.elapsedMs
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
@@ -283,7 +292,9 @@ this.state.selectedArea = index
 this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
 // 移動中再計画のチェック基準と横オフセットは選択のたびに初期化する
+// (危険時再計画の履歴も消し、新経路での危険の初回検知は即時にする)
 this.lastReplanCheckMs = this.state.elapsedMs
+this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = 0
 // 選択フィードバックは「タップした点」ではなく「選択したエリア」に出す。
@@ -311,9 +322,11 @@ this.state.selectedArea,
 this.state.enemyBullets,
 this.state.elapsedMs,
 this.lastReplanCheckMs,
+this.lastDangerReplanMs,
 )
 this.state.path = replan.path
 this.lastReplanCheckMs = replan.nextCheckMs
+this.lastDangerReplanMs = replan.nextDangerReplanMs
 }
 if (this.state.path.length > 0) {
 const target = this.state.path[0]
@@ -330,9 +343,16 @@ this.state.path.shift()
 // 縫うように進む。ウェイポイントの間近ではずらさない (周回防止)
 if (this.state.elapsedMs - this.transitSampleAt >= TRANSIT_SAMPLE_INTERVAL_MS) {
 this.transitSampleAt = this.state.elapsedMs
-this.transitOffset = pickTransitOffset({ x: player.x, y: player.y }, this.state.enemyBullets)
+// オフセットは追跡点 (target) へ付けるので、評価も追跡点側を含めて
+// 行い、前回オフセットを渡してヒステリシスで符号反転の震えを防ぐ
+this.transitOffset = pickTransitOffset(
+{ x: player.x, y: player.y },
+this.state.enemyBullets,
+target,
+this.transitOffset,
+)
 }
-const off = dist > TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX ? this.transitOffset : { x: 0, y: 0 }
+const off = effectiveTransitOffset(this.transitOffset, dist)
 const aimX = target.x + off.x
 const aimY = target.y + off.y
 const adx = aimX - player.x
@@ -828,7 +848,9 @@ g.rect(rect.x, rect.y, rect.width, rect.height).fill({ color: COLORS.player, alp
 g.rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2).stroke({
 width: 3.5,
 color: COLORS.player,
-alpha: 0.35 + 0.65 * glow,
+// 枠も塗りと同じく期限で 0 まで落とす (下限を残すと消える瞬間に
+// ポップする)。フェード途中は塗り (最大 0.22) より視認できる曲線にする
+alpha: glow * (0.35 + 0.65 * glow),
 })
 }
 // 自機が赤エリアにいる間、残り猶予を上端バーで示す
