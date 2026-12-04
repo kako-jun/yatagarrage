@@ -137,6 +137,8 @@ private moveIndicator = new Graphics()
 private indicatorClearAt = 0
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
+/** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
+private rng: () => number
 
 // 9 エリア仕様の状態 (選択エリア・経路・危険度など) は GameState 側に集約した
 // (notes「スマホ操作の再設計案」)。ここに残るのは表示に結びついた状態だけ
@@ -145,8 +147,9 @@ private newsShown = ''
 private captionShown = ''
 private captionVisible = false
 
-constructor() {
+constructor(rng: () => number = Math.random) {
 super()
+this.rng = rng
 this.input = new Input()
 // 重力源のたま（オーブ）はデバッグ／弾幕実験モード専用の表示。
 // 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
@@ -781,20 +784,20 @@ this.spawnEnemy()
 
 private spawnEnemy(): void {
 if (!this.state) return
-const x = PLAY_AREA_LEFT + 50 + Math.random() * (PLAY_AREA_RIGHT - PLAY_AREA_LEFT - 100)
+const x = PLAY_AREA_LEFT + 50 + this.rng() * (PLAY_AREA_RIGHT - PLAY_AREA_LEFT - 100)
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
 y: PLAY_AREA_TOP - 20,
 vx: 0,
-vy: ENEMY_FALL_SPEED_MIN + Math.random() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN),
+vy: ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN),
 radius: ENEMY_RADIUS,
 alive: true,
-patternId: 1 + Math.floor(Math.random() * PATTERN_COUNT),
+patternId: 1 + Math.floor(this.rng() * PATTERN_COUNT),
 spawnedAt: this.state.elapsedMs,
 shootIntervalMs:
 ENEMY_FIRE_INTERVAL_MIN +
-Math.random() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN),
+this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN),
 nextShootAt: this.state.elapsedMs + 1500,
 spiralAngle: 0,
 rotationAngle: 0,
