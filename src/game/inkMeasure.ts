@@ -1,23 +1,22 @@
 /**
- * 画素データから白インクの中心オフセットを測る純粋関数。
+ * 画素データから白インクを測る純粋関数群。
  *
- * GameScene の measureRenderedInkOffset が Pixi の Text テクスチャに
- * 対して行っていた走査の中核を、DOM / Pixi 非依存で切り出したもの。
+ * GameScene の measureRenderedInkOffset / measureNewsInkOffset が
+ * 行っていた走査の中核を、DOM / Pixi 非依存で切り出したもの。
  * テクスチャ取得・例外処理・キャッシュ管理は呼び出し側に残る。
+ *
+ * 白インクの判定基準は全経路で共通: alpha > 10 かつ R, G, B 全て > 230。
  */
 
 /**
- * RGBA 画素データを走査し、白インク (alpha > 10 かつ R, G, B 全て
- * > 230) の bounding box の中心が、画像の中心から何 px ずれているかを
- * 論理 px (デバイス px を resolution で割った値) で返す。
+ * RGBA 画素データを走査し、白インクの bounding box の X 範囲を返す。
  * 白インクが 1 px も無い場合は null を返す。
  */
-export function measureWhiteInkCenterOffset(
+export function measureWhiteInkBoundsX(
   data: Uint8ClampedArray,
   width: number,
   height: number,
-  resolution = 1,
-): number | null {
+): { minX: number; maxX: number } | null {
   let minX = Infinity
   let maxX = -Infinity
   for (let y = 0; y < height; y++) {
@@ -31,5 +30,21 @@ export function measureWhiteInkCenterOffset(
     }
   }
   if (maxX < minX) return null
-  return ((minX + maxX) / 2 - width / 2) / resolution
+  return { minX, maxX }
+}
+
+/**
+ * 白インクの bounding box の中心が、画像の中心から何 px ずれているかを
+ * 論理 px (デバイス px を resolution で割った値) で返す。
+ * 白インクが 1 px も無い場合は null を返す。
+ */
+export function measureWhiteInkCenterOffset(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  resolution = 1,
+): number | null {
+  const bounds = measureWhiteInkBoundsX(data, width, height)
+  if (bounds === null) return null
+  return ((bounds.minX + bounds.maxX) / 2 - width / 2) / resolution
 }

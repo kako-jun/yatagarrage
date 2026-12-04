@@ -22,7 +22,7 @@ updateDangerTracking,
 import { GravityField} from '../game/GravityField'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
-import { measureWhiteInkCenterOffset } from '../game/inkMeasure'
+import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
 import { TrailLayer} from '../game/Trail'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import {
@@ -631,18 +631,13 @@ ctx.textBaseline = 'middle'
 ctx.fillStyle = '#ffffff'
 ctx.fillText(line, pad, cv.height / 2)
 const data = ctx.getImageData(0, 0, cv.width, cv.height).data
-let minX = Infinity
-let maxX = -Infinity
-for (let y = 0; y < cv.height; y++) {
-for (let x = 0; x < cv.width; x++) {
-if (data[(y * cv.width + x) * 4 + 3] > 10) {
-if (x < minX) minX = x
-if (x > maxX) maxX = x
-}
-}
-}
-if (maxX >= minX) {
-offset = (minX + maxX) / 2 - pad - advance / 2
+// 判定基準は実描画テクスチャの測定と共通の白インク基準
+// (alpha > 10 かつ RGB 全て > 230) に統一する。この Canvas は
+// 白文字を縁取りなしで塗るだけなので、旧来の alpha のみの基準と
+// 拾う画素は一致し、仮置き値は変わらない
+const bounds = measureWhiteInkBoundsX(data, cv.width, cv.height)
+if (bounds !== null) {
+offset = (bounds.minX + bounds.maxX) / 2 - pad - advance / 2
 }
 }
 }
