@@ -53,13 +53,10 @@ const MICRO_SAMPLE_INTERVAL_MS = 120
 const SCORE_PER_SECOND = 10
 const ESCAPE_BONUS = 50
 
-const TELOP_TEXT =
-'真夏の花火大会 ― 上空では八咫烏が花火をかわし続けています　◆　危険エリアは実際の弾の分布から算出され赤く表示されます　◆　操作: テンキー 1〜9 / エリアをタップで安全エリアへ移動　◆　赤いエリアからは1秒以内に離れてください　◆　'
-
 const SUBTITLE_DEFAULTS = [
-'実況「八咫烏、花火の間隙を縫って飛行中です！」',
-'解説「危険エリアは、実際の弾の位置と接近から算出されています」',
-'解説「重力源が弾道を曲げるため、危険エリアは周回ごとに変わります」',
+'実況「八咫烏が\n花火の間隙を縫って飛行中です！」',
+'解説「危険エリアは実際の弾の\n位置と接近から算出されています」',
+'解説「重力源が弾道を曲げるため\n危険エリアは周回ごとに変わります」',
 ] as const
 
 type ScheduledCallback = { fireAt: number; fn: () => void}
@@ -80,9 +77,7 @@ private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
 private stageText!: Text
-private subtitleText!: Text
-private telopText!: Text
-private telopX = VIEW_WIDTH
+private emergencyText!: Text
 private moveIndicator = new Graphics()
 private indicatorClearAt = 0
 private nextEntityId = 1
@@ -173,7 +168,6 @@ this.updateSurvivalScore()
 this.updateTrailsAndDraw()
 this.drawGrid()
 this.tickIndicators()
-this.updateTelop(deltaMs)
 this.updateSubtitle()
 this.updateUI()
 
@@ -193,7 +187,7 @@ const currentArea = areaFromPoint(player.x, player.y)
 if (index!== currentArea && isDangerous(this.dangerScores[currentArea])) {
 // 赤エリアからの離脱ボーナス (神回避)
 this.state.score += ESCAPE_BONUS
-this.setSubtitle(`神回避！ エリア${areaNumber(currentArea)}を離脱 +${ESCAPE_BONUS}`, 2200)
+this.setSubtitle(`神回避！\nエリア${areaNumber(currentArea)}を離脱 +${ESCAPE_BONUS}`, 2200)
 }
 this.selectedArea = index
 this.path = this.planPath({ x: player.x, y: player.y}, index)
@@ -323,7 +317,7 @@ if (isDangerous(this.dangerScores[i])) {
 if (this.redSince[i] === null) {
 this.redSince[i] = now
 if (i === playerArea) {
-this.setSubtitle(`警告！ エリア${areaNumber(i)}が危険です ― すぐ離れて！`, 1800)
+this.setSubtitle(`【警告】\nエリア${areaNumber(i)}が危険です\nただちに離れてください！`, 1800)
 }
 }
 } else {
@@ -418,36 +412,37 @@ sokuhou.x = 54
 sokuhou.y = PLAY_AREA_BOTTOM + 20
 this.uiLayer.addChild(sokuhou)
 
-// テロップ (下帯を左へ流れる)。はみ出しはマスクで隠す
-this.telopText = new Text({
-text: TELOP_TEXT,
-style: { fontFamily: 'sans-serif', fontSize: 16, fill: 0xffffff},
+// 下帯は L 字枠の一部として静的に使う (v2: 流れるテロップは廃止し、
+// 字幕は画面上部中央の緊急ニュース式に一本化した)
+const bottomLabel = new Text({
+text: '各地の花火大会を生中継中 ― 八咫烏フライト',
+style: { fontFamily: 'sans-serif', fontSize: 15, fill: 0xcfe0ff},
 })
-this.telopText.anchor.set(0, 0.5)
-this.telopText.y = PLAY_AREA_BOTTOM + 20
-this.telopText.x = this.telopX
-const telopMask = new Graphics()
-telopMask.rect(116, PLAY_AREA_BOTTOM, VIEW_WIDTH - 116, VIEW_HEIGHT - PLAY_AREA_BOTTOM).fill({
-color: 0xffffff,
-})
-this.telopText.mask = telopMask
-this.uiLayer.addChild(telopMask)
-this.uiLayer.addChild(this.telopText)
+bottomLabel.anchor.set(0, 0.5)
+bottomLabel.x = 124
+bottomLabel.y = PLAY_AREA_BOTTOM + 20
+this.uiLayer.addChild(bottomLabel)
 
-// 字幕帯 (プレイエリア下端・実況/解説の字幕)
-const subtitleBg = new Graphics()
-subtitleBg
-.rect(PLAY_AREA_LEFT, PLAY_AREA_BOTTOM - 36, VIEW_WIDTH - PLAY_AREA_LEFT, 30)
-.fill({ color: 0x000000, alpha: 0.62})
-this.uiLayer.addChild(subtitleBg)
-this.subtitleText = new Text({
+// 緊急字幕 (v2): 緊急ニュースの速報字幕のように、画面上部中央へ
+// 白文字・複数行で出す。背景の色付き帯は敷かず、可読性は太字の白 +
+// 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)
+this.emergencyText = new Text({
 text: '',
-style: { fontFamily: 'sans-serif', fontSize: 16, fill: 0xffffff},
+style: {
+fontFamily: 'sans-serif',
+fontSize: 20,
+fill: 0xffffff,
+fontWeight: 'bold',
+align: 'center',
+lineHeight: 30,
+stroke: { color: 0x000000, width: 5, join: 'round'},
+dropShadow: { color: 0x000000, blur: 4, distance: 2, angle: Math.PI / 2, alpha: 0.85},
+},
 })
-this.subtitleText.anchor.set(0, 0.5)
-this.subtitleText.x = PLAY_AREA_LEFT + 14
-this.subtitleText.y = PLAY_AREA_BOTTOM - 21
-this.uiLayer.addChild(this.subtitleText)
+this.emergencyText.anchor.set(0.5, 0)
+this.emergencyText.x = VIEW_WIDTH / 2
+this.emergencyText.y = 42
+this.uiLayer.addChild(this.emergencyText)
 
 // 右上の生中継バッジ
 const bug = new Graphics()
@@ -511,17 +506,10 @@ text = SUBTITLE_DEFAULTS[Math.floor(now / 5000) % SUBTITLE_DEFAULTS.length]
 }
 if (text!== this.subtitleShown) {
 this.subtitleShown = text
-this.subtitleText.text = text
+this.emergencyText.text = text
+this.emergencyText.style.fontSize =
+this.subtitlePriority && now < this.subtitlePriority.until? 24: 20
 }
-}
-
-private updateTelop(deltaMs: number): void {
-this.telopX -= deltaMs * 0.055
-const width = this.telopText.width
-if (this.telopX < 116 - width) {
-this.telopX = VIEW_WIDTH
-}
-this.telopText.x = this.telopX
 }
 
 // ------------------------------------------------------------------ 描画
