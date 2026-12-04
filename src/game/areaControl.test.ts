@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { areaCenter, areaRect } from './areas'
 import {
+  effectiveTransitOffset,
   pickMicroOffset,
   pickTransitOffset,
   planPath,
@@ -8,9 +9,12 @@ import {
   routeClearance,
   scoreRoute,
   REPLAN_DANGER_CLEARANCE_PX,
+  REPLAN_DANGER_MIN_INTERVAL_MS,
   REPLAN_INTERVAL_MS,
   REPLAN_SCORE_MARGIN,
+  TRANSIT_OFFSET_HYSTERESIS,
   TRANSIT_OFFSET_MAX_PX,
+  TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX,
   TRANSIT_THREAT_CLEARANCE_PX,
 } from './areaControl'
 import { trajectoryClearance, type DangerSource } from './danger'
@@ -340,6 +344,340 @@ describe('pickTransitOffset', () => {
       const off = pickTransitOffset(pos, bullets)
       expect(Math.abs(off.x)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
       expect(Math.abs(off.y)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
+    }
+  })
+})
+
+describe('replanTransit (回帰 M1: 危険時再計画は現在経路より良い候補だけを採用する)', () => {
+  // レビューで見つかった実例の再現: 静止弾 3 発の配置で、現在経路の
+  // クリアランスは約 26px (危険) だが、planPath の最良候補は約 15px と
+  // さらに悪く、スコアも下回る。無条件採用時代はここで悪化していた。
+  const from = areaCenter(0)
+  const goal = areaCenter(2)
+  const waypoint = { x: 430, y: 140 }
+  const currentPath = [waypoint, goal]
+  const buildBullets = (): DangerSource[] => {
+    // 直行候補 (y = from.y の直線) を 15px まで詰める弾
+    const b1 = still(430, from.y + 15)
+    // 中央エリア経由の候補を、その中継点の 15px まで詰める弾
+    const c4 = areaCenter(4)
+    const b2 = still(c4.x, c4.y - 15)
+    // 現在経路の第 1 区間 (from → waypoint) の中点から垂直に 26px の弾
+    const mx = (from.x + waypoint.x) / 2
+    const my = (from.y + waypoint.y) / 2
+    const dx = waypoint.x - from.x
+    const dy = waypoint.y - from.y
+    const len = Math.hypot(dx, dy)
+    const b3 = still(mx + (-dy / len) * 26, my + (dx / len) * 26)
+    return [b1, b2, b3]
+  }
+
+  it('現在経路が危険でも、候補がクリアランス・スコアとも悪ければ採用しない', () => {
+    const bullets = buildBullets()
+    const curClear = routeClearance(from, currentPath, bullets)
+    const curScore = scoreRoute(from, currentPath, bullets)
+    const candidate = planPath(from, 2, bullets)
+    const candClear = routeClearance(from, candidate, bullets)
+    const candScore = scoreRoute(from, candidate, bullets)
+    // 前提: 現在経路は危険域 (約 26px)、候補はそれより悪い (約 15px・低スコア)
+    expect(curClear).toBeCloseTo(26, 0)
+    expect(curClear).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
+    expect(candidate).not.toEqual(currentPath)
+    expect(candClear).toBeCloseTo(15, 0)
+    expect(candClear).toBeLessThan(curClear)
+    expect(candScore).toBeLessThan(curScore)
+
+    const lastCheckMs = 1_000
+    const nowMs = lastCheckMs + 10 // 定期間隔は未経過: 危険検知だけが評価理由
+    const result = replanTransit(from, currentPath, 2, bullets, nowMs, lastCheckMs, null)
+    expect(result.replanned).toBe(false)
+    expect(result.path).toBe(currentPath)
+    // 評価自体は行ったので両タイマーは nowMs に進む
+    expect(result.nextCheckMs).toBe(nowMs)
+    expect(result.nextDangerReplanMs).toBe(nowMs)
+  })
+
+  it('危険な現在経路に対して明確に良い候補があれば即座に採用する (肯定ケース)', () => {
+    const goal5 = areaCenter(5)
+    const direct = [goal5]
+    const mid = { x: (from.x + goal5.x) / 2, y: (from.y + goal5.y) / 2 }
+    const bullets = [still(mid.x, mid.y)]
+    expect(routeClearance(from, direct, bullets)).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
+    const candidate = planPath(from, 5, bullets)
+    expect(routeClearance(from, candidate, bullets)).toBeGreaterThan(
+      routeClearance(from, direct, bullets)
+    )
+    expect(scoreRoute(from, candidate, bullets)).toBeGreaterThan(scoreRoute(from, direct, bullets))
+
+    const lastCheckMs = 4_000
+    const nowMs = lastCheckMs + 10
+    const result = replanTransit(from, direct, 5, bullets, nowMs, lastCheckMs, null)
+    expect(result.replanned).toBe(true)
+    expect(result.path).toEqual(candidate)
+    expect(result.nextCheckMs).toBe(nowMs)
+    expect(result.nextDangerReplanMs).toBe(nowMs)
+  })
+})
+
+describe('replanTransit (回帰 S1: 危険時再計画の最小間隔)', () => {
+  const from = areaCenter(0)
+  const goal = areaCenter(2)
+  const waypoint = { x: 430, y: 140 }
+  const currentPath = [waypoint, goal]
+  // M1 と同じ配置: 危険だが候補は現在経路以下なので、評価しても採用されない
+  const m1Bullets = (): DangerSource[] => {
+    const c4 = areaCenter(4)
+    const mx = (from.x + waypoint.x) / 2
+    const my = (from.y + waypoint.y) / 2
+    const dx = waypoint.x - from.x
+    const dy = waypoint.y - from.y
+    const len = Math.hypot(dx, dy)
+    return [
+      still(430, from.y + 15),
+      still(c4.x, c4.y - 15),
+      still(mx + (-dy / len) * 26, my + (dx / len) * 26),
+    ]
+  }
+
+  it('初回検知 (lastDangerReplanMs = null) は即座に評価し、危険時再計画時刻を記録する', () => {
+    const bullets = m1Bullets()
+    expect(routeClearance(from, currentPath, bullets)).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
+    const t0 = 1_000
+    const result = replanTransit(from, currentPath, 2, bullets, t0, t0, null)
+    expect(result.nextDangerReplanMs).toBe(t0)
+    expect(result.nextCheckMs).toBe(t0)
+  })
+
+  it('最小間隔内 (50ms 後・99ms 後) は危険が続いても再評価せず、両タイマーを据え置く', () => {
+    const bullets = m1Bullets()
+    const t0 = 1_000
+    const first = replanTransit(from, currentPath, 2, bullets, t0, t0, null)
+    for (const dt of [50, REPLAN_DANGER_MIN_INTERVAL_MS - 1]) {
+      const result = replanTransit(
+        from,
+        currentPath,
+        2,
+        bullets,
+        t0 + dt,
+        first.nextCheckMs,
+        first.nextDangerReplanMs
+      )
+      expect(result.replanned).toBe(false)
+      expect(result.path).toBe(currentPath)
+      expect(result.nextCheckMs).toBe(t0)
+      expect(result.nextDangerReplanMs).toBe(t0)
+    }
+  })
+
+  it('最小間隔ちょうど (100ms 後) で再評価が再開する (境界)', () => {
+    const bullets = m1Bullets()
+    const t0 = 1_000
+    const first = replanTransit(from, currentPath, 2, bullets, t0, t0, null)
+    const t1 = t0 + REPLAN_DANGER_MIN_INTERVAL_MS
+    const result = replanTransit(
+      from,
+      currentPath,
+      2,
+      bullets,
+      t1,
+      first.nextCheckMs,
+      first.nextDangerReplanMs
+    )
+    // 候補は依然として現在経路以下なので採用はされないが、
+    // 評価が走ったことは危険時再計画時刻の前進で分かる
+    expect(result.replanned).toBe(false)
+    expect(result.path).toBe(currentPath)
+    expect(result.nextDangerReplanMs).toBe(t1)
+    expect(result.nextCheckMs).toBe(t1)
+  })
+
+  it('間隔内は「採用できる候補」が現れても差し替えず、間隔経過後に差し替える', () => {
+    const t0 = 2_000
+    const first = replanTransit(from, currentPath, 2, m1Bullets(), t0, t0, null)
+    expect(first.nextDangerReplanMs).toBe(t0)
+
+    // ウェイポイント上に静止弾: 現在経路はクリアランス 0 で危険なまま、
+    // planPath の候補はクリアランス・スコアとも現在経路を大きく上回る
+    const bullets = [still(waypoint.x, waypoint.y)]
+    const candidate = planPath(from, 2, bullets)
+    expect(routeClearance(from, currentPath, bullets)).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
+    expect(routeClearance(from, candidate, bullets)).toBeGreaterThan(
+      routeClearance(from, currentPath, bullets)
+    )
+    expect(scoreRoute(from, candidate, bullets)).toBeGreaterThan(
+      scoreRoute(from, currentPath, bullets)
+    )
+
+    const throttled = replanTransit(
+      from,
+      currentPath,
+      2,
+      bullets,
+      t0 + 50,
+      first.nextCheckMs,
+      first.nextDangerReplanMs
+    )
+    expect(throttled.replanned).toBe(false)
+    expect(throttled.path).toBe(currentPath)
+    expect(throttled.nextDangerReplanMs).toBe(t0)
+
+    const released = replanTransit(
+      from,
+      currentPath,
+      2,
+      bullets,
+      t0 + REPLAN_DANGER_MIN_INTERVAL_MS,
+      first.nextCheckMs,
+      first.nextDangerReplanMs
+    )
+    expect(released.replanned).toBe(true)
+    expect(released.path).toEqual(candidate)
+    expect(released.nextDangerReplanMs).toBe(t0 + REPLAN_DANGER_MIN_INTERVAL_MS)
+  })
+
+  it('解けない危険が 2 秒続いても経路は往復せず、最初から最後まで同一のまま', () => {
+    const bullets = m1Bullets()
+    let lastCheckMs = 0
+    let lastDangerReplanMs: number | null = null
+    // 50ms 刻みで 2 秒分 (41 回) 呼び続ける
+    for (let t = 0; t <= 2_000; t += 50) {
+      const result = replanTransit(from, currentPath, 2, bullets, t, lastCheckMs, lastDangerReplanMs)
+      expect(result.replanned).toBe(false)
+      expect(result.path).toBe(currentPath)
+      lastCheckMs = result.nextCheckMs
+      lastDangerReplanMs = result.nextDangerReplanMs
+    }
+    // 危険時評価は最小間隔ごとに走り続けている (最終評価は t = 2000)
+    expect(lastDangerReplanMs).toBe(2_000)
+  })
+
+  it('一度差し替えた経路は、その後 2 秒間同一のまま安定する', () => {
+    const goal5 = areaCenter(5)
+    const direct = [goal5]
+    const mid = { x: (from.x + goal5.x) / 2, y: (from.y + goal5.y) / 2 }
+    const bullets = [still(mid.x, mid.y)]
+    const first = replanTransit(from, direct, 5, bullets, 0, 0, null)
+    expect(first.replanned).toBe(true)
+    const adopted = first.path
+    // 差し替え後の経路は安全域にある (危険時再計画の対象に戻らない)
+    expect(routeClearance(from, adopted, bullets)).toBeGreaterThanOrEqual(
+      REPLAN_DANGER_CLEARANCE_PX
+    )
+    let lastCheckMs = first.nextCheckMs
+    let lastDangerReplanMs = first.nextDangerReplanMs
+    for (let t = 100; t <= 2_000; t += 100) {
+      const result = replanTransit(from, adopted, 5, bullets, t, lastCheckMs, lastDangerReplanMs)
+      expect(result.replanned).toBe(false)
+      expect(result.path).toBe(adopted)
+      lastCheckMs = result.nextCheckMs
+      lastDangerReplanMs = result.nextDangerReplanMs
+    }
+  })
+})
+
+describe('pickTransitOffset (回帰 S2: 両点評価とヒステリシス)', () => {
+  const pos = areaCenter(4)
+  // 現在位置を水平に横切る移動弾: オフセットなしではクリアランス 0
+  const crossing: DangerSource = { x: pos.x - 200, y: pos.y, vx: 300, vy: 0 }
+
+  it('(a) 最良オフセットが入れ替わっても改善がヒステリシス以下なら前回オフセットを維持する', () => {
+    const snap1 = [crossing]
+    const off1 = pickTransitOffset(pos, snap1)
+    expect(off1).toEqual({ x: 0, y: -56 })
+
+    // スナップショット 2: 前回の回避先 (0, -56) の近くに静止弾が増え、
+    // 素の最良は反対側 (0, +56) に入れ替わるが、クリアランス改善は
+    // 56 - 50 = 6px でヒステリシス (12) 以下
+    const snap2: DangerSource[] = [...snap1, still(pos.x + 50, pos.y - 56)]
+    const rawBest = pickTransitOffset(pos, snap2)
+    expect(rawBest).toEqual({ x: 0, y: 56 })
+    const clearPrev = trajectoryClearance(pos.x + off1.x, pos.y + off1.y, snap2, 0.8)
+    const clearBest = trajectoryClearance(pos.x + rawBest.x, pos.y + rawBest.y, snap2, 0.8)
+    expect(clearBest - clearPrev).toBeGreaterThan(0)
+    expect(clearBest - clearPrev).toBeLessThanOrEqual(TRANSIT_OFFSET_HYSTERESIS)
+
+    expect(pickTransitOffset(pos, snap2, undefined, off1)).toEqual(off1)
+  })
+
+  it('(b) ヒステリシスを大きく超える安全なオフセットがあれば切り替える', () => {
+    const prev = pickTransitOffset(pos, [crossing])
+    expect(prev).toEqual({ x: 0, y: -56 })
+    // 前回の回避先のすぐ近く (20px) に静止弾: 維持側のクリアランスは
+    // 20px まで落ち、反対側 (56px) との差はヒステリシスを大きく超える
+    const snap: DangerSource[] = [crossing, still(pos.x, pos.y - 36)]
+    expect(trajectoryClearance(pos.x + prev.x, pos.y + prev.y, snap, 0.8)).toBeCloseTo(20)
+    const switched = pickTransitOffset(pos, snap, undefined, prev)
+    expect(switched).toEqual({ x: 0, y: 56 })
+    expect(trajectoryClearance(pos.x + switched.x, pos.y + switched.y, snap, 0.8)).toBeCloseTo(56)
+  })
+
+  it('(c) ウェイポイントだけが脅かされる配置では非ゼロを返し、ウェイポイント無しでは 0 を返す', () => {
+    const waypoint = { x: pos.x + 150, y: pos.y }
+    const bullets = [still(waypoint.x, waypoint.y)]
+    // 前提: 現在位置は脅威圏外 (150px >= 96px)、ウェイポイントは弾の真上
+    expect(trajectoryClearance(pos.x, pos.y, bullets, 0.8)).toBeGreaterThanOrEqual(
+      TRANSIT_THREAT_CLEARANCE_PX
+    )
+    expect(trajectoryClearance(waypoint.x, waypoint.y, bullets, 0.8)).toBe(0)
+    // 旧仕様 (現在位置のみ評価) では 0 になる配置
+    expect(pickTransitOffset(pos, bullets)).toEqual({ x: 0, y: 0 })
+    // 両点評価ではウェイポイント側のクリアランスが増えるオフセットを選ぶ
+    const off = pickTransitOffset(pos, bullets, waypoint)
+    expect(off).not.toEqual({ x: 0, y: 0 })
+    expect(
+      trajectoryClearance(waypoint.x + off.x, waypoint.y + off.y, bullets, 0.8)
+    ).toBeGreaterThan(trajectoryClearance(waypoint.x, waypoint.y, bullets, 0.8))
+    expect(Math.abs(off.x)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
+    expect(Math.abs(off.y)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
+  })
+
+  it('(d) 新シグネチャでも従来挙動が保たれる: 弾なし・遠方では prevOffset があっても 0', () => {
+    const waypoint = { x: pos.x + 150, y: pos.y }
+    const prev = { x: 28, y: -28 }
+    expect(pickTransitOffset(pos, [], waypoint, prev)).toEqual({ x: 0, y: 0 })
+    // 現在位置・ウェイポイントの両方から 96px 以上遠い弾では脅威なし
+    const far = [still(pos.x, pos.y - 200)]
+    expect(trajectoryClearance(pos.x, pos.y, far, 0.8)).toBeGreaterThanOrEqual(
+      TRANSIT_THREAT_CLEARANCE_PX
+    )
+    expect(trajectoryClearance(waypoint.x, waypoint.y, far, 0.8)).toBeGreaterThanOrEqual(
+      TRANSIT_THREAT_CLEARANCE_PX
+    )
+    expect(pickTransitOffset(pos, far, waypoint, prev)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('(d) ウェイポイントと prevOffset を渡してもオフセットは ±56px 以内に収まる', () => {
+    const waypoint = areaCenter(5)
+    const prev = { x: 28, y: 0 }
+    const ring: DangerSource[] = []
+    for (let deg = 0; deg < 360; deg += 45) {
+      const rad = (deg * Math.PI) / 180
+      ring.push(still(pos.x + Math.cos(rad) * 40, pos.y + Math.sin(rad) * 40))
+    }
+    const off = pickTransitOffset(pos, ring, waypoint, prev)
+    expect(Math.abs(off.x)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
+    expect(Math.abs(off.y)).toBeLessThanOrEqual(TRANSIT_OFFSET_MAX_PX)
+  })
+})
+
+describe('effectiveTransitOffset (回帰 S3: 72px カットオフ)', () => {
+  const offset = { x: 28, y: -56 }
+
+  it('閾値より遠ければオフセットをそのまま返す (同一参照)', () => {
+    expect(effectiveTransitOffset(offset, TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX + 1)).toBe(offset)
+    expect(effectiveTransitOffset(offset, 500)).toBe(offset)
+  })
+
+  it('ちょうど閾値 (72px) ではオフセットを付けない (境界: 超過時のみ有効)', () => {
+    expect(effectiveTransitOffset(offset, TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX)).toEqual({
+      x: 0,
+      y: 0,
+    })
+  })
+
+  it('閾値未満・ゼロ・負の距離ではオフセットを付けない', () => {
+    for (const dist of [TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX - 1, 1, 0, -10]) {
+      expect(effectiveTransitOffset(offset, dist)).toEqual({ x: 0, y: 0 })
     }
   })
 })
