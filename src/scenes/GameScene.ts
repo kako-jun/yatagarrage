@@ -520,6 +520,22 @@ this.hitDartPlan = anchors.dartPlan
 if (this.hitCinematic !== null && anchors.cinematicFocus !== null) {
 this.hitCinematic.focus = anchors.cinematicFocus
 }
+// 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
+// 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
+// 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
+// 危険度計算が源として数える範囲 (±80px) に合わせる: その外の敵は
+// 危険度へ一切寄与しない (赤予告に出ない) ため残す意味がなく、
+// ±80 以内の敵は home / 投影として危険度に効くので落下カリングに
+// 任せる (docs/architecture.md「プレイエリア外へ出たものは通常の
+// カリングで消える」を敵の x 方向についても成立させる)
+const area = layout.playArea
+state.enemies = state.enemies.filter(enemy => {
+if (enemy.x < area.left - 80 || enemy.x > area.right + 80) {
+this.trailLayer.remove(enemy.id)
+return false
+}
+return true
+})
 this.updateUI()
 }
 }

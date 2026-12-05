@@ -393,4 +393,30 @@ export async function runIntegrationCases({ driver, server, check }) {
       approx(snapshot.pathDestination.y, 747 / 6),
     `destination = ${JSON.stringify(snapshot.pathDestination)}, pathLength = ${snapshot.pathLength}`,
   )
+
+  // INT-19 (#28 S1): 横→縦切替で新プレイエリアの x 範囲外 (±80px の
+  // 危険度マージンの外) に残った敵は切替時に除去され、範囲内の敵は残る。
+  // 敵の通常カリングは落下方向 (y) しか見ないため、除去は setLayout の
+  // 責務。スポーン位置は rng 数列で決める (候補 x = 110 + rng × 640)
+  await freshGame()
+  await driver.setRngSequence([0.5, 0.921875]) // 候補 x = 700 (横向き右寄り)
+  const spawnFar = await driver.spawnEnemyNow()
+  const beforeFar = (await driver.snapshot()).enemyCount
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-19a 切替時の敵除去: 横向き x=700 の敵は縦向き (右端 450 + マージン 80 = 530 の外) で除去される',
+    spawnFar.spawned === true && beforeFar === 1 && snapshot.enemyCount === 0,
+    `spawned = ${spawnFar.spawned}, before = ${beforeFar}, after = ${snapshot.enemyCount}`,
+  )
+  await driver.setLayout('landscape')
+  await driver.setRngSequence([0.5, 0.296875]) // 候補 x = 300 (縦向きでも範囲内)
+  const spawnNear = await driver.spawnEnemyNow()
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-19b 切替時の敵保持: x=300 の敵は縦向きの範囲内のため除去されず残る',
+    spawnNear.spawned === true && snapshot.enemyCount === 1,
+    `spawned = ${spawnNear.spawned}, enemyCount = ${snapshot.enemyCount}`,
+  )
 }
