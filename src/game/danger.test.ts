@@ -283,7 +283,10 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
   const safe = new Array<number>(9).fill(0)
   const NO_INVINCIBLE = 0
 
-  it('TC-D1: 移動中は全 9 エリアの redSince がスコアに関わらず一切変わらない', () => {
+  it('TC-D1: 移動中でも全エリア危険時は全 9 エリアの redSince が一切変わらない', () => {
+    // #27 で「移動中でも安全なエリアの redSince は null 化される」仕様になったため、
+    // この不変性が一般に成り立つのは全エリア危険の場合に限られる (安全エリアの
+    // null 化は TC-D14 以降の #27 テスト群が担保する)。期待値は従来どおり不変
     const prev: DangerTracking = {
       redSince: [0, null, 500, null, 1200, null, null, 300, null],
       redEpisodeActive: true,
@@ -477,6 +480,23 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
     frozen.redSince[0] = 999_999
     normal.redSince[0] = 999_999
     expect(prev.redSince[0]).toBe(0)
+
+    // 補強 (#27): トランジット＋安全スコアで null 化が実際に起きるケースでも
+    // prev は破壊されず、返却配列は独立したコピーである
+    const prevSafe: DangerTracking = {
+      redSince: [0, null, 500, null, 1200, null, null, 300, null],
+      redEpisodeActive: true,
+      redEpisodeStartArea: 0,
+      redEpisodeMoved: false,
+    }
+    const snapshotSafe = [...prevSafe.redSince]
+    const frozenSafe = updateDangerTracking(prevSafe, safe, 4, 10_000, NO_INVINCIBLE, true)
+    // 安全スコアなので全エリアのエポックが破棄される (null 化が起きた証跡)
+    expect(frozenSafe.redSince).toEqual(new Array<number | null>(9).fill(null))
+    expect(prevSafe.redSince).toEqual(snapshotSafe)
+    expect(frozenSafe.redSince).not.toBe(prevSafe.redSince)
+    frozenSafe.redSince[0] = 999_999
+    expect(prevSafe.redSince[0]).toBe(0)
   })
 
   it('TC-D13: 第 6 引数 inTransit を省略した呼び出しは false 明示と同一結果 (後方互換)', () => {
@@ -485,6 +505,246 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
     const explicit = updateDangerTracking(prev, redAt(4), 4, 100, NO_INVINCIBLE, false)
     expect(omitted).toEqual(explicit)
     expect(omitted.redSince[4]).toBe(100)
+  })
+})
+
+describe('updateDangerTracking (再赤化で猶予リセット: #27)', () => {
+  const initialTracking = (): DangerTracking => ({
+    redSince: new Array<number | null>(9).fill(null),
+    redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
+  })
+  const trackingWith = (redSince: (number | null)[]): DangerTracking => ({
+    redSince,
+    redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
+  })
+  /** 指定エリアだけが危険閾値に達したスコア列 */
+  const redAt = (area: number): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    scores[area] = DANGER_THRESHOLD
+    return scores
+  }
+  /** 複数エリアのスコアを個別に指定するスコア列 */
+  const scoresWith = (entries: Record<number, number>): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    for (const [area, score] of Object.entries(entries)) scores[Number(area)] = score
+    return scores
+  }
+  const safe = new Array<number>(9).fill(0)
+  const NO_INVINCIBLE = 0
+
+  it('TC-D14: トランジット中に安全化→再赤化したエリアは着地フレームから full に猶予が始まる', () => {
+    // エリア 5 が t=0 に赤くなる (プレイヤーはエリア 4 に居る)
+    const red = updateDangerTracking(initialTracking(), redAt(5), 4, 0, NO_INVINCIBLE)
+    expect(red.redSince[5]).toBe(0)
+
+    // トランジット中に安全化するとエポックが破棄される
+    const transitSafe = updateDangerTracking(red, safe, 5, 500, NO_INVINCIBLE, true)
+    expect(transitSafe.redSince[5]).toBeNull()
+
+    // トランジット中に再赤化してもタイムスタンプは書かれない
+    const transitRed = updateDangerTracking(transitSafe, redAt(5), 5, 700, NO_INVINCIBLE, true)
+    expect(transitRed.redSince[5]).toBeNull()
+
+    // 着地フレーム (t=800) から猶予が始まる: 初回赤化 (t=0) の時計は残っていない
+    const landed = updateDangerTracking(transitRed, redAt(5), 5, 800, NO_INVINCIBLE, false)
+    expect(landed.redSince[5]).toBe(800)
+    expect(landed.playerHit).toBe(false)
+  })
+
+  it('TC-D15: トランジット中の混在スコアではエリア毎に独立して null 化 / 保持が適用される', () => {
+    const prev = trackingWith([null, 111, null, 333, null, null, null, null, null])
+    // エリア 1・2 は安全、エリア 3・4 は危険な混在スコアを 1 回だけ適用する
+    const result = updateDangerTracking(prev, scoresWith({ 3: DANGER_THRESHOLD, 4: DANGER_THRESHOLD }), 0, 1000, NO_INVINCIBLE, true)
+    expect(result.redSince[1]).toBeNull() // 安全・非 null → null 化
+    expect(result.redSince[2]).toBeNull() // 安全・null → null のまま
+    expect(result.redSince[3]).toBe(333) // 危険・非 null → タイムスタンプ保持
+    expect(result.redSince[4]).toBeNull() // 危険・null → null のまま (蓄積開始しない)
+  })
+
+  it('TC-D16: 危険継続エリアは複数トランジットフレームを経てもタイムスタンプが逐字保持される', () => {
+    const prev = trackingWith([null, null, null, 42, null, null, null, null, null])
+    let current: DangerTracking = prev
+    for (const now of [1000, 5000, 60_000]) {
+      const result = updateDangerTracking(current, redAt(3), 3, now, NO_INVINCIBLE, true)
+      expect(result.redSince[3]).toBe(42)
+      expect(result.playerHit).toBe(false)
+      current = result
+    }
+  })
+
+  it('TC-D17: 危険継続エリアへの着地では、他エリアが安全化されていても即被弾しうる', () => {
+    // エリア 5 (対象) とエリア 6 が t=0 に赤くなっていた
+    const prev = trackingWith([null, null, null, null, null, 0, 0, null, null])
+    // トランジット中: エリア 5 は危険継続で保持、エリア 6 は安全化で null 化される混在状態
+    const transit = updateDangerTracking(prev, redAt(5), 5, 1500, NO_INVINCIBLE, true)
+    expect(transit.redSince[5]).toBe(0)
+    expect(transit.redSince[6]).toBeNull()
+    expect(transit.playerHit).toBe(false)
+
+    // 対象エリアへの着地フレームで即被弾する (エポックは t=0 起点のまま)
+    const landed = updateDangerTracking(transit, redAt(5), 5, 1500, NO_INVINCIBLE, false)
+    expect(landed.playerHit).toBe(true)
+    expect(landed.escapeCompleted).toBe(false)
+  })
+
+  it('TC-D18: エポック破棄が起きてもエピソード系 3 フィールドは凍結し被弾もボーナスも発生しない', () => {
+    const prev: DangerTracking = {
+      redSince: [null, null, null, null, null, 0, null, null, null],
+      redEpisodeActive: true,
+      redEpisodeStartArea: 4,
+      redEpisodeMoved: true,
+    }
+    const result = updateDangerTracking(prev, safe, 5, 500, NO_INVINCIBLE, true)
+    expect(result.redSince[5]).toBeNull() // エポックは破棄される
+    expect(result.redEpisodeActive).toBe(true)
+    expect(result.redEpisodeStartArea).toBe(4)
+    expect(result.redEpisodeMoved).toBe(true)
+    expect(result.escapeCompleted).toBe(false)
+    expect(result.playerHit).toBe(false)
+  })
+
+  it('TC-D19: 着座中の再赤化では再赤化フレームから猶予が仕切り直しになる', () => {
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE)
+    expect(start.redSince[4]).toBe(0)
+
+    // 安全化でエポックが破棄される
+    const subsided = updateDangerTracking(start, safe, 4, 500, NO_INVINCIBLE)
+    expect(subsided.redSince[4]).toBeNull()
+
+    // t=2000 の再赤化フレームから猶予が始まり、そのフレームでは被弾しない
+    // (初回赤化 t=0 起点なら 2000ms 経過で即被弾していた)
+    const reRed = updateDangerTracking(subsided, redAt(4), 4, 2000, NO_INVINCIBLE)
+    expect(reRed.redSince[4]).toBe(2000)
+    expect(reRed.playerHit).toBe(false)
+  })
+
+  it.each([999, 1000, 1001])(
+    'TC-D20: 初回赤化から %d ms 後の再赤化では全点で被弾せず redSince は再赤化時刻になる (境界 3 点)',
+    (elapsed) => {
+      const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE)
+      expect(start.redSince[4]).toBe(0)
+      // 安全観測を挟んでエポックを破棄する
+      const subsided = updateDangerTracking(start, safe, 4, 500, NO_INVINCIBLE)
+      expect(subsided.redSince[4]).toBeNull()
+
+      const reRed = updateDangerTracking(subsided, redAt(4), 4, elapsed, NO_INVINCIBLE)
+      expect(reRed.redSince[4]).toBe(elapsed)
+      expect(reRed.playerHit).toBe(false)
+    },
+  )
+
+  it.each([
+    [RED_GRACE_MS - 1, false],
+    [RED_GRACE_MS, true],
+    [RED_GRACE_MS + 1, true],
+  ])('TC-D21: TC-D14 の着地から %d ms 後では playerHit=%s (境界 3 点)', (elapsed, expectedHit) => {
+    // TC-D14 と同じ経路: 赤 (t=0) → トランジット中安全化 (t=500) → 再赤化 (t=700) → 着地 (t=800)
+    const red = updateDangerTracking(initialTracking(), redAt(5), 4, 0, NO_INVINCIBLE)
+    const transitSafe = updateDangerTracking(red, safe, 5, 500, NO_INVINCIBLE, true)
+    const transitRed = updateDangerTracking(transitSafe, redAt(5), 5, 700, NO_INVINCIBLE, true)
+    const landed = updateDangerTracking(transitRed, redAt(5), 5, 800, NO_INVINCIBLE, false)
+    expect(landed.redSince[5]).toBe(800)
+
+    const result = updateDangerTracking(landed, redAt(5), 5, 800 + elapsed, NO_INVINCIBLE)
+    expect(result.redSince[5]).toBe(800)
+    expect(result.playerHit).toBe(expectedHit)
+  })
+
+  it('TC-D22: トランジット中、閾値未満のエリアは null 化され閾値ちょうどのエリアは保持される (閾値境界)', () => {
+    const prev = trackingWith([null, null, 111, 222, null, null, null, null, null])
+    const scores = scoresWith({ 2: DANGER_THRESHOLD - 0.01, 3: DANGER_THRESHOLD })
+    const result = updateDangerTracking(prev, scores, 0, 1000, NO_INVINCIBLE, true)
+    expect(result.redSince[2]).toBeNull()
+    expect(result.redSince[3]).toBe(222)
+  })
+
+  it('TC-D23: 1 回のトランジット中に赤→安全を 2 サイクル繰り返しても危険フレームでタイムスタンプは書かれない', () => {
+    let current: DangerTracking = initialTracking()
+    const sequence: Array<[number[], number]> = [
+      [redAt(5), 0],
+      [safe, 100],
+      [redAt(5), 200],
+      [safe, 300],
+      [redAt(5), 400],
+    ]
+    for (const [scores, now] of sequence) {
+      const result = updateDangerTracking(current, scores, 5, now, NO_INVINCIBLE, true)
+      expect(result.redSince[5]).toBeNull()
+      current = result
+    }
+    // 着地フレームから猶予が始まる
+    const landed = updateDangerTracking(current, redAt(5), 5, 500, NO_INVINCIBLE, false)
+    expect(landed.redSince[5]).toBe(500)
+    expect(landed.playerHit).toBe(false)
+  })
+
+  it('TC-D24: 安全↔危険の交互入力でも危険継続エリアのタイムスタンプは不変で安全化エリアは null で安定する', () => {
+    const prev = trackingWith([null, null, 123, null, null, 456, null, null, null])
+    // エリア 2 は常時危険、エリア 5 は安全↔危険を繰り返す
+    const dangerOnly2 = scoresWith({ 2: DANGER_THRESHOLD })
+    const danger2And5 = scoresWith({ 2: DANGER_THRESHOLD, 5: DANGER_THRESHOLD })
+    let current: DangerTracking = prev
+    for (const [scores, now] of [
+      [dangerOnly2, 100],
+      [danger2And5, 200],
+      [dangerOnly2, 300],
+      [danger2And5, 400],
+    ] as Array<[number[], number]>) {
+      const result = updateDangerTracking(current, scores, 0, now, NO_INVINCIBLE, true)
+      expect(result.redSince[2]).toBe(123)
+      expect(result.redSince[5]).toBeNull()
+      current = result
+    }
+  })
+
+  it('TC-D25: 同一入力の inTransit 呼び出しを繰り返しても結果は同一で null 化は 1 回目で完結する', () => {
+    const prev = trackingWith([null, null, null, 333, null, 555, null, null, null])
+    const scores = redAt(3)
+    const first = updateDangerTracking(prev, scores, 0, 1000, NO_INVINCIBLE, true)
+    expect(first.redSince[3]).toBe(333)
+    expect(first.redSince[5]).toBeNull()
+
+    // 同一の (prev, scores, nowMs) を再実行しても結果は同一
+    const second = updateDangerTracking(prev, scores, 0, 1000, NO_INVINCIBLE, true)
+    expect(second).toEqual(first)
+    // 結果を再入力してもそれ以上状態は進まない
+    const chained = updateDangerTracking(first, scores, 0, 1000, NO_INVINCIBLE, true)
+    expect(chained).toEqual(first)
+  })
+
+  it('TC-D26: null 化は playerArea に無関係で、対象と異なる所在でも対象自身の所在でも安全なら起きる', () => {
+    const elsewhere = updateDangerTracking(
+      trackingWith([null, null, null, null, null, 777, null, null, null]),
+      safe,
+      0,
+      100,
+      NO_INVINCIBLE,
+      true,
+    )
+    expect(elsewhere.redSince[5]).toBeNull()
+
+    const ownArea = updateDangerTracking(
+      trackingWith([null, null, null, null, null, 777, null, null, null]),
+      safe,
+      5,
+      100,
+      NO_INVINCIBLE,
+      true,
+    )
+    expect(ownArea.redSince[5]).toBeNull()
+  })
+
+  it('TC-D27: 無敵中でもトランジット中の安全エリアは null 化される', () => {
+    const prev = trackingWith([null, null, null, null, null, 555, null, null, null])
+    // 無敵中 (nowMs < invincibleUntilMs) かつトランジット中: 安全区間を跨いで
+    // 時計は生き残らないという決定に無敵の例外は設けない
+    const result = updateDangerTracking(prev, safe, 4, 2000, 9999, true)
+    expect(result.redSince[5]).toBeNull()
+    expect(result.playerHit).toBe(false)
   })
 })
 
