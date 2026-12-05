@@ -16,7 +16,6 @@ hoverSwayOffset,
 pickMicroOffset,
 pickTransitOffset,
 planPath,
-replanTransit,
 transitWeaveOffset,
 } from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
@@ -176,10 +175,6 @@ private tickerCopyWidth = 0
 /** 選択フィードバック: フラッシュ中のエリア index と表示期限 (ms) */
 private selectionFlashArea = -1
 private selectionFlashUntil = 0
-/** 移動中再計画の最終チェック時刻 (ms)。areaControl.replanTransit へ渡す */
-private lastReplanCheckMs = 0
-/** 危険時再計画を最後に行った時刻 (ms)。未実施なら null (初回検知は即時) */
-private lastDangerReplanMs: number | null = null
 /** 移動中マイクロ回避の横オフセット (現在位置からの相対 px) */
 private transitOffset = { x: 0, y: 0 }
 private transitSampleAt = 0
@@ -286,11 +281,6 @@ state.nextScoreAt = state.elapsedMs + 1000
 this.microSampleAt = 0
 this.selectionFlashArea = -1
 this.selectionFlashUntil = 0
-// 再計画・横オフセットの時刻基準も nextScoreAt と同様に復元された
-// 経過時刻から導出する。0 に戻すと復元 state で初回フレームに
-// 不要な再計画・再サンプルが走る
-this.lastReplanCheckMs = state.elapsedMs
-this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
 this.hitDartPlan = null
@@ -511,10 +501,6 @@ originDangerous: isDangerous(this.state.dangerScores[fromArea] ?? 0),
 this.state.selectedArea = index
 this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
-// 移動中再計画のチェック基準と横オフセットは選択のたびに初期化する
-// (危険時再計画の履歴も消し、新経路での危険の初回検知は即時にする)
-this.lastReplanCheckMs = this.state.elapsedMs
-this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = 0
 // 選択フィードバックは「タップした点」ではなく「選択したエリア」に出す。
@@ -548,23 +534,6 @@ player.x = pos.x
 player.y = pos.y
 }
 
-if (this.state.path.length > 0) {
-// 移動中の継続再計画: 選択時の弾スナップショットで組んだ経路を
-// 盲従せず、現在の弾で残り経路を評価し直す。目標エリアは不変。
-// 判定 (間隔・危険検知・差し替えマージン) は areaControl.replanTransit
-const replan = replanTransit(
-{ x: player.x, y: player.y },
-this.state.path,
-this.state.selectedArea,
-this.state.enemyBullets,
-this.state.elapsedMs,
-this.lastReplanCheckMs,
-this.lastDangerReplanMs,
-)
-this.state.path = replan.path
-this.lastReplanCheckMs = replan.nextCheckMs
-this.lastDangerReplanMs = replan.nextDangerReplanMs
-}
 if (dartActive) {
 // ダート中は経路追従もマイクロ回避もしない (下のクランプと速度書き戻しのみ)
 } else if (this.state.path.length > 0) {

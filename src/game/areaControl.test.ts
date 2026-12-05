@@ -48,15 +48,11 @@ describe('planPath', () => {
     expect(planPath({ x: 0, y: 0 }, 4, [])).toEqual([areaCenter(4)])
   })
 
-  it('直行経路の上に弾がある場合は直行が回避され、目標に着く別経路が選ばれる', () => {
+  it('直行経路の上に弾があっても経路は直行のまま (ポイント8: 移動中無敵のため迂回しない)', () => {
     const from = areaCenter(0)
     const goal = areaCenter(5)
-    // 直行セグメントの中点に静止弾を置く (直行候補のクリアランスがほぼ 0 になる)
     const mid = { x: (from.x + goal.x) / 2, y: (from.y + goal.y) / 2 }
-    const route = planPath(from, 5, [still(mid.x, mid.y)])
-    expect(route).not.toEqual([goal])
-    expect(route.length).toBeGreaterThanOrEqual(2)
-    expect(route[route.length - 1]).toEqual(goal)
+    expect(planPath(from, 5, [still(mid.x, mid.y)])).toEqual([goal])
   })
 })
 
@@ -189,51 +185,31 @@ describe('replanTransit', () => {
     expect(result.nextCheckMs).toBe(nowMs)
   })
 
-  it('(c) 残り経路が危険 (クリアランス < 48px) なら間隔を待たず即座に再計画し、目標中心に着く別経路になる', () => {
-    // 直行セグメントの中点に静止弾を置き、現在経路を危険にする
+  it('(c) 残り経路が危険でも、候補が直行のみになったため差し替えない (ポイント8)', () => {
     const mid = { x: (from.x + goal.x) / 2, y: (from.y + goal.y) / 2 }
     const bullets = [still(mid.x, mid.y)]
-    expect(routeClearance(from, direct, bullets)).toBeLessThan(
-      REPLAN_DANGER_CLEARANCE_PX
-    )
+    expect(routeClearance(from, direct, bullets)).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
     const lastCheckMs = 3_000
-    const nowMs = lastCheckMs + 10 // 間隔 (150ms) はまだ経過していない
-    expect(nowMs - lastCheckMs).toBeLessThan(REPLAN_INTERVAL_MS)
+    const nowMs = lastCheckMs + 10
     const result = replanTransit(from, direct, 5, bullets, nowMs, lastCheckMs)
-    expect(result.replanned).toBe(true)
-    expect(result.path).not.toEqual(direct)
-    expect(result.path.length).toBeGreaterThan(0)
-    expect(result.path[result.path.length - 1]).toEqual(goal)
+    expect(result.replanned).toBe(false)
+    expect(result.path).toBe(direct)
     expect(result.nextCheckMs).toBe(nowMs)
-    // 新経路は旧経路より安全になっている
-    expect(routeClearance(from, result.path, bullets)).toBeGreaterThan(
-      routeClearance(from, direct, bullets)
-    )
   })
 
-  it('(d) 明確に安全な別経路がある場合は、定期再計画でそちらへ切り替える', () => {
-    // 直行線から垂直に 60px ずらした静止弾: 現在経路のクリアランスは
-    // 危険閾値 (48px) を上回る (即時再計画の対象ではない) が、
-    // 上辺経由の候補はクリアランス・スコアとも大きく上回る
+  it('(d) 定期再計画でも候補は直行のみで、現在経路が直行なら維持する (ポイント8)', () => {
     const mid = { x: (from.x + goal.x) / 2, y: (from.y + goal.y) / 2 }
     const dx = goal.x - from.x
     const dy = goal.y - from.y
     const len = Math.hypot(dx, dy)
     const bullet = still(mid.x + (-dy / len) * 60, mid.y + (dx / len) * 60)
     const bullets = [bullet]
-    const currentClearance = routeClearance(from, direct, bullets)
-    expect(currentClearance).toBeGreaterThanOrEqual(REPLAN_DANGER_CLEARANCE_PX)
-    const candidate = planPath(from, 5, bullets)
-    expect(candidate).not.toEqual(direct)
-    expect(scoreRoute(from, candidate, bullets)).toBeGreaterThan(
-      scoreRoute(from, direct, bullets) + REPLAN_SCORE_MARGIN
-    )
+    expect(planPath(from, 5, bullets)).toEqual(direct)
     const lastCheckMs = 0
     const nowMs = lastCheckMs + REPLAN_INTERVAL_MS
     const result = replanTransit(from, direct, 5, bullets, nowMs, lastCheckMs)
-    expect(result.replanned).toBe(true)
-    expect(result.path).toEqual(candidate)
-    expect(result.path[result.path.length - 1]).toEqual(goal)
+    expect(result.replanned).toBe(false)
+    expect(result.path).toBe(direct)
     expect(result.nextCheckMs).toBe(nowMs)
   })
 
@@ -397,23 +373,18 @@ describe('replanTransit (回帰 M1: 危険時再計画は現在経路より良�
     expect(result.nextDangerReplanMs).toBe(nowMs)
   })
 
-  it('危険な現在経路に対して明確に良い候補があれば即座に採用する (肯定ケース)', () => {
+  it('危険な現在経路でも候補は直行のみのため採用は起きない (ポイント8で肯定ケースは消滅)', () => {
     const goal5 = areaCenter(5)
     const direct = [goal5]
     const mid = { x: (from.x + goal5.x) / 2, y: (from.y + goal5.y) / 2 }
     const bullets = [still(mid.x, mid.y)]
     expect(routeClearance(from, direct, bullets)).toBeLessThan(REPLAN_DANGER_CLEARANCE_PX)
-    const candidate = planPath(from, 5, bullets)
-    expect(routeClearance(from, candidate, bullets)).toBeGreaterThan(
-      routeClearance(from, direct, bullets)
-    )
-    expect(scoreRoute(from, candidate, bullets)).toBeGreaterThan(scoreRoute(from, direct, bullets))
-
+    expect(planPath(from, 5, bullets)).toEqual(direct)
     const lastCheckMs = 4_000
     const nowMs = lastCheckMs + 10
     const result = replanTransit(from, direct, 5, bullets, nowMs, lastCheckMs, null)
-    expect(result.replanned).toBe(true)
-    expect(result.path).toEqual(candidate)
+    expect(result.replanned).toBe(false)
+    expect(result.path).toBe(direct)
     expect(result.nextCheckMs).toBe(nowMs)
     expect(result.nextDangerReplanMs).toBe(nowMs)
   })
@@ -551,24 +522,20 @@ describe('replanTransit (回帰 S1: 危険時再計画の最小間隔)', () => {
     expect(lastDangerReplanMs).toBe(2_000)
   })
 
-  it('一度差し替えた経路は、その後 2 秒間同一のまま安定する', () => {
+  it('危険な直行経路は差し替え先が無いため 2 秒間同一のまま安定する (ポイント8)', () => {
     const goal5 = areaCenter(5)
     const direct = [goal5]
     const mid = { x: (from.x + goal5.x) / 2, y: (from.y + goal5.y) / 2 }
     const bullets = [still(mid.x, mid.y)]
     const first = replanTransit(from, direct, 5, bullets, 0, 0, null)
-    expect(first.replanned).toBe(true)
-    const adopted = first.path
-    // 差し替え後の経路は安全域にある (危険時再計画の対象に戻らない)
-    expect(routeClearance(from, adopted, bullets)).toBeGreaterThanOrEqual(
-      REPLAN_DANGER_CLEARANCE_PX
-    )
+    expect(first.replanned).toBe(false)
+    expect(first.path).toBe(direct)
     let lastCheckMs = first.nextCheckMs
     let lastDangerReplanMs = first.nextDangerReplanMs
     for (let t = 100; t <= 2_000; t += 100) {
-      const result = replanTransit(from, adopted, 5, bullets, t, lastCheckMs, lastDangerReplanMs)
+      const result = replanTransit(from, direct, 5, bullets, t, lastCheckMs, lastDangerReplanMs)
       expect(result.replanned).toBe(false)
-      expect(result.path).toBe(adopted)
+      expect(result.path).toBe(direct)
       lastCheckMs = result.nextCheckMs
       lastDangerReplanMs = result.nextDangerReplanMs
     }

@@ -49,32 +49,23 @@ export function scoreRoute(from: Vec2, route: Vec2[], bullets: DangerSource[]): 
   return Math.min(routeClearance(from, route, bullets), 220) - length * 0.05
 }
 
-/** 弾道との最小距離が最大になる経路候補を選ぶ */
+/**
+ * 経路計画 (#25 ポイント8 で簡素化): 常に目的地中心への直行のみを返す。
+ *
+ * 旧実装は弾回避のため L 字経路 (横→縦) や中央セル経由の候補をスコアで
+ * 選んでいたが、それが斜め移動で直角に迂回し中間セル中心を巡る原因だった。
+ * ポイント2以降、移動中は被弾判定自体が無い (無敵) ため、安全のための
+ * 迂回は意味を持たない。弾を「避けて見せる」演出は経路ではなく移動中の
+ * マイクロ回避オフセット (pickTransitOffset) と蛇行 (transitWeaveOffset)
+ * が担い、経路そのものは出発→目的地の直接線に一本化する。
+ * bullets 引数は呼び出し側・テストとの互換のために残すが、経路には
+ * 一切影響しない (意図的に未使用)。
+ */
 export function planPath(from: Vec2, targetIndex: number, bullets: DangerSource[]): Vec2[] {
+  void bullets
   const goal = areaCenter(targetIndex)
   if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return []
-  const candidates: Vec2[][] = [
-    [goal],
-    [
-      { x: goal.x, y: from.y },
-      goal,
-    ],
-    [
-      { x: from.x, y: goal.y },
-      goal,
-    ],
-    [areaCenter(4), goal],
-  ]
-  let best: Vec2[] = candidates[0]
-  let bestScore = Number.NEGATIVE_INFINITY
-  for (const route of candidates) {
-    const score = scoreRoute(from, route, bullets)
-    if (score > bestScore) {
-      bestScore = score
-      best = route
-    }
-  }
-  return best
+  return [goal]
 }
 
 /**
