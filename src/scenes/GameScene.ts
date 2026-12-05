@@ -46,6 +46,7 @@ import { playHitSound } from '../game/hitSound'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
+import { captionBandRect } from '../game/newsCaption'
 import {
 ENEMY_SPAWN_MAX_ATTEMPTS,
 FIZZLE_CHECK_INTERVAL_MS,
@@ -430,6 +431,10 @@ this.uiCenterX = localCenterX
 // 字幕テキストも帯と同じ中心へ追従させる (buildUI 時の初期位置のままでは
 // 中心が変わったときに帯とテキストが食い違う)
 this.captionText.x = localCenterX
+// 字幕帯も同じ中心へ即座に引き直す。帯は字幕の表示切替時にしか
+// 描かれないため、ここで引き直さないと最大で次の字幕サイクルまで
+// 帯だけ旧中心に残る
+if (this.captionVisible) this.drawCaptionBand()
 // スーパーと字幕のセンタリングを新しい中心で引き直す
 this.newsShown = ''
 this.captionShown = ''
@@ -942,6 +947,15 @@ this.areaText.y = 40
 this.uiLayer.addChild(this.areaText)
 }
 
+/** 字幕帯を現在の UI 中心とテキスト幅で引き直す (幾何は newsCaption の純粋関数) */
+private drawCaptionBand(): void {
+const rect = captionBandRect(this.uiCenterX, this.captionText.width, PLAY_AREA_BOTTOM)
+this.captionBand.clear()
+this.captionBand
+.rect(rect.x, rect.y, rect.width, rect.height)
+.fill({ color: 0x000000, alpha: 0.85})
+}
+
 private updateUI(): void {
 if (!this.state) return
 this.scoreText.text = `スコア: ${this.state.score}`
@@ -1137,13 +1151,7 @@ this.captionVisible = true
 this.captionText.text = line.text
 this.captionText.style.fill = line.speaker === 'kaisetsu'? 0xffea00: 0xffffff
 this.captionText.visible = true
-const centerX = this.uiCenterX
-const bandW = this.captionText.width + 36
-const bandH = 36
-this.captionBand.clear()
-this.captionBand
-.rect(centerX - bandW / 2, PLAY_AREA_BOTTOM - 42, bandW, bandH)
-.fill({ color: 0x000000, alpha: 0.85})
+this.drawCaptionBand()
 } else if (!visible && this.captionVisible) {
 this.captionVisible = false
 this.captionText.visible = false
