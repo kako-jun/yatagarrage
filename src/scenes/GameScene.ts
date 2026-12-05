@@ -449,10 +449,22 @@ skipRequested: false,
  *   カリングで消え、危険度は新幾何で正直に再計算される
  */
 setLayout(layout: Layout): void {
-setActiveLayout(layout)
+// 同 id なら早期リターンを先にする。呼び出し経路は main.ts の
+// applyLayout のみで、渡されるのは layoutForAspect が返す
+// LANDSCAPE_LAYOUT / PORTRAIT_LAYOUT のシングルトン (または
+// LANDSCAPE_LAYOUT 定数) だけなので、同 id = 同一オブジェクト =
+// 同一寸法が前提として成り立つ。そのため早期リターン後に
+// setActiveLayout しても乖離は起きないが、順序を入れ替えることで
+// 「同 id・別寸法のオブジェクト」が将来渡されても、グローバルな
+// activeLayout だけが先行して this.layout と食い違う事態を防ぐ。
+// この前提が変わる (id ごとに複数の Layout が生まれる等) 場合は
+// 早期リターンの条件を見直すこと
 if (layout.id === this.layout.id) return
+setActiveLayout(layout)
 const prev = this.layout
 this.layout = layout
+// Input のエッジ判定寸法も新しいレイアウトへ追随させる (#28)
+this.input.setViewSize(layout.viewWidth, layout.viewHeight)
 this.uiCenterX = layout.playAreaCenterX
 this.uiVisibleRightX = layout.viewWidth
 this.background.setLayout(layout)
