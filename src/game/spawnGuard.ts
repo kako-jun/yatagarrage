@@ -178,9 +178,12 @@ function distanceToRect(x: number, y: number, index: number): number {
 }
 
 /**
- * danger.ts のスコア内訳と同じ規則で、弾 1 発がエリア index へ
- * 寄与しているかを判定する (セーフティネットの対象選定用)。
- * 投影時刻・接近距離は danger.ts の定数と一致させること
+ * 弾 1 発がエリア index へ寄与しているかを判定する
+ * (セーフティネットの対象選定用)。danger.ts のスコア内訳とは
+ * 細部が異なる (プレイエリア ±80px 外の弾の無視や、接近 +0.35 を
+ * home 以外のエリアに限る扱いはこちらには無い) が、寄与の有無の
+ * 判定としては等価になる。danger.ts 側の定数・規則が変わったら
+ * こちらも追随が必要
  */
 function contributesToArea(bullet: Bullet, index: number): boolean {
   if (areaFromPoint(bullet.x, bullet.y) === index) return true
