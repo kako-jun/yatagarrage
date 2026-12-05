@@ -1713,7 +1713,11 @@ if (!this.state) return
 const state = this.state
 const player = state.player
 
-if (player.alive || this.hitCinematic !== null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
+// カラスのトレイル (#32 レビュー N-1): シネマティック中は新規追加
+// しない (凍結弾側の「新規追加しない」と対称にする)。既存の点は
+// TrailLayer の通常の減衰で自然に消える。カラス自体の描画
+// (drawCrow) は従来通りシネマティック中も行う
+if (player.alive && this.hitCinematic === null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
 for (const enemy of state.enemies) {
 this.trailLayer.add(enemy.id, enemy.x, enemy.y, COLORS.enemy, 4)
 }

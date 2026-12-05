@@ -1,8 +1,8 @@
-// 統合テストケース INT-01〜INT-34 (Issue #22、INT-16〜19 は #28、
+// 統合テストケース INT-01〜INT-35 (Issue #22、INT-16〜19 は #28、
 // INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線、
 // INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線、
-// INT-34 は #32 のレビュー指摘 M-1: シネマティック中の
-// セーフティネットによる凍結弾の除去防止)
+// INT-34〜35 は #32 のレビュー指摘 M-1 / N-1: シネマティック中の
+// セーフティネットによる凍結弾の除去防止とカラスのトレイル追加停止)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -885,6 +885,26 @@ export async function runIntegrationCases({ driver, server, check }) {
       m1Area0Ids.every(id => !snapshot.enemyBulletIds.includes(id)) &&
       m1Area0Ids.some(id => snapshot.fizzleSeeds.includes(id)),
     `frozen = ${snapshot.hitCinematicFrozenBulletId} (expected ${m1FrozenId}), bullets = ${JSON.stringify(snapshot.enemyBulletIds)}, seeds = ${JSON.stringify(snapshot.fizzleSeeds)}, area0 = ${JSON.stringify(m1Area0Ids)}`,
+  )
+
+  // INT-35 (#32 レビュー N-1): シネマティック中はカラス (トレイル
+  // id 0) へ新規点を追加しない。既存点は通常の減衰で消えるため、
+  // 被弾直後の点数を上限として増えず、十分なフレームで 0 になる
+  // (凍結弾側の INT-32 と対称の観測)
+  await startHitGame()
+  await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  snapshot = await stepUntilHit()
+  const crowTrailAtHit = snapshot.trailPointCounts['0'] ?? -1
+  await driver.step(5)
+  const crowTrailMid = (await driver.snapshot()).trailPointCounts['0'] ?? -1
+  await driver.step(10)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-35 カラスのトレイル追加停止: シネマティック中にカラスのトレイル点は増えず減衰で消える',
+    crowTrailAtHit > 0 &&
+      crowTrailMid <= crowTrailAtHit &&
+      (snapshot.trailPointCounts['0'] ?? -1) === 0,
+    `crow trail: hit = ${crowTrailAtHit}, mid = ${crowTrailMid}, after = ${snapshot.trailPointCounts['0']}`,
   )
 
   // INT-30 (I-17): 通常プレイ (ドット化経由) でも弾の軌道・危険度は不変。
