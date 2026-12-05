@@ -1,4 +1,5 @@
-import { PLAY_AREA_BOTTOM, PLAY_AREA_LEFT, PLAY_AREA_RIGHT, PLAY_AREA_TOP } from '../types/GameState'
+import type { Vec2 } from '../types/GameState'
+import { getActiveLayout, type Layout } from './layout'
 
 /**
  * 9 分割エリア (3×3) の幾何と入力マッピング。
@@ -8,6 +9,11 @@ import { PLAY_AREA_BOTTOM, PLAY_AREA_LEFT, PLAY_AREA_RIGHT, PLAY_AREA_TOP } from
  *   4 5 6   (中段)
  *   1 2 3   (下段)
  * 内部 index は row-major (0 = 左上) で、表示番号とは分けて扱う。
+ *
+ * 幾何はアクティブなレイアウト (#28 の layout.ts) のプレイエリアを
+ * 3×3 等分して導く。関数は Layout を引数で受け取れる (省略時は
+ * アクティブなレイアウト) ため、横向き・縦向きどちらの幾何でも
+ * 同じ関数で扱える。
  */
 
 export const AREA_COLS = 3
@@ -16,29 +22,31 @@ export const AREA_COUNT = AREA_COLS * AREA_ROWS
 
 export type AreaRect = { x: number; y: number; width: number; height: number }
 
-export const areaWidth = (): number => (PLAY_AREA_RIGHT - PLAY_AREA_LEFT) / AREA_COLS
-export const areaHeight = (): number => (PLAY_AREA_BOTTOM - PLAY_AREA_TOP) / AREA_ROWS
+export const areaWidth = (layout: Layout = getActiveLayout()): number =>
+  (layout.playArea.right - layout.playArea.left) / AREA_COLS
+export const areaHeight = (layout: Layout = getActiveLayout()): number =>
+  (layout.playArea.bottom - layout.playArea.top) / AREA_ROWS
 
 /**
  * index (0=左上, row-major) → 矩形。範囲外の index は 0..8 にクランプする (全域関数)。
  * 非有限値 (NaN / ±Infinity) は index 0 として扱い、NaN の矩形を返さない
  */
-export function areaRect(index: number): AreaRect {
+export function areaRect(index: number, layout: Layout = getActiveLayout()): AreaRect {
   const safeIndex = Number.isFinite(index) ? index : 0
   const clamped = Math.min(AREA_COUNT - 1, Math.max(0, Math.trunc(safeIndex)))
   const col = clamped % AREA_COLS
   const row = Math.floor(clamped / AREA_COLS)
   return {
-    x: PLAY_AREA_LEFT + col * areaWidth(),
-    y: PLAY_AREA_TOP + row * areaHeight(),
-    width: areaWidth(),
-    height: areaHeight(),
+    x: layout.playArea.left + col * areaWidth(layout),
+    y: layout.playArea.top + row * areaHeight(layout),
+    width: areaWidth(layout),
+    height: areaHeight(layout),
   }
 }
 
 /** index → 中心座標 */
-export function areaCenter(index: number): { x: number; y: number } {
-  const rect = areaRect(index)
+export function areaCenter(index: number, layout: Layout = getActiveLayout()): { x: number; y: number } {
+  const rect = areaRect(index, layout)
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
 }
 
@@ -66,16 +74,34 @@ export function indexFromNumber(num: number): number {
 }
 
 /** 座標 → エリア index (プレイエリア外は端にクランプ) */
-export function areaFromPoint(x: number, y: number): number {
+export function areaFromPoint(x: number, y: number, layout: Layout = getActiveLayout()): number {
   const col = Math.min(
     AREA_COLS - 1,
-    Math.max(0, Math.floor((x - PLAY_AREA_LEFT) / areaWidth())),
+    Math.max(0, Math.floor((x - layout.playArea.left) / areaWidth(layout))),
   )
   const row = Math.min(
     AREA_ROWS - 1,
-    Math.max(0, Math.floor((y - PLAY_AREA_TOP) / areaHeight())),
+    Math.max(0, Math.floor((y - layout.playArea.top) / areaHeight(layout))),
   )
   return row * AREA_COLS + col
+}
+
+/**
+ * レイアウト切替時の点の再配置 (純粋関数、#28)。
+ * from レイアウトでの所在エリア index とセル内相対位置 (0..1) を保った
+ * まま、to レイアウトでの対応点へ移す。回転・リサイズでレイアウトが
+ * 切り替わっても、プレイヤーが同じエリアの同じ相対位置に留まる。
+ */
+export function remapPointAcrossLayouts(point: Vec2, from: Layout, to: Layout): Vec2 {
+  const index = areaFromPoint(point.x, point.y, from)
+  const fromRect = areaRect(index, from)
+  const toRect = areaRect(index, to)
+  const relX = fromRect.width > 0 ? (point.x - fromRect.x) / fromRect.width : 0.5
+  const relY = fromRect.height > 0 ? (point.y - fromRect.y) / fromRect.height : 0.5
+  return {
+    x: toRect.x + relX * toRect.width,
+    y: toRect.y + relY * toRect.height,
+  }
 }
 
 /**
