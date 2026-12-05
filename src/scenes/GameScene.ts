@@ -36,6 +36,7 @@ import { GravityField} from '../game/GravityField'
 import {
 hitDartPosition,
 planHitDart,
+remapHitPresentationAcrossLayouts,
 type HitDartPlan,
 advanceHitCinematic,
 cinematicGameDeltaMs,
@@ -445,8 +446,17 @@ skipRequested: false,
  * - プレイヤーは同じエリア index に留まり、セル内相対位置を保って
  *   再配置する (remapPointAcrossLayouts)。移動中だった場合は目的地
  *   (選択エリア) への経路を新幾何で組み直す
+ * - 進行中の被弾演出が保持する座標スナップショット (ダートの
+ *   アンカー・目標、シネマティックのズーム焦点) も同じ再配置で
+ *   新レイアウトへ移す (remapHitPresentationAcrossLayouts、#28 M1)
  * - 弾・敵の座標は移さない: プレイエリア外へ出たものは通常の
  *   カリングで消え、危険度は新幾何で正直に再計算される
+ *
+ * 契約 (N1): setLayout のうちアクティブなレイアウト
+ * (layout.setActiveLayout) の更新責任を持つのはこのメソッドだけ。
+ * TitleScene / GameOverScene の setLayout は自シーンの再配置のみを行い、
+ * グローバルな activeLayout には触れない (main.ts の applyLayout が
+ * 先に setActiveLayout し、本メソッドも冪等に同じ更新を行う)。
  */
 setLayout(layout: Layout): void {
 // 同 id なら早期リターンを先にする。呼び出し経路は main.ts の
@@ -492,6 +502,24 @@ if (state.path.length > 0) {
 state.path = planPath({ x: state.player.x, y: state.player.y }, state.selectedArea, state.enemyBullets)
 }
 this.transitOffset = { x: 0, y: 0 }
+// 被弾演出の座標スナップショットも新レイアウトへ移す (#28 M1)。
+// 移さないと、ダート中は旧幾何の補間が再配置済みのプレイヤー位置を
+// 上書きして位置が不連続になり、シネマティック中は旧 focus で
+// カメラを計算してカラスがズーム先から外れる
+const anchors = remapHitPresentationAcrossLayouts(
+{
+dartAnchor: this.hitDartAnchor,
+dartPlan: this.hitDartPlan,
+cinematicFocus: this.hitCinematic?.focus ?? null,
+},
+prev,
+layout,
+)
+this.hitDartAnchor = anchors.dartAnchor
+this.hitDartPlan = anchors.dartPlan
+if (this.hitCinematic !== null && anchors.cinematicFocus !== null) {
+this.hitCinematic.focus = anchors.cinematicFocus
+}
 this.updateUI()
 }
 }

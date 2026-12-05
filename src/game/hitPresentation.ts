@@ -1,6 +1,7 @@
-import { areaRect } from './areas'
+import { areaRect, remapPointAcrossLayouts } from './areas'
 import { clamp } from './collision'
 import { RED_GRACE_MS, type DangerSource } from './danger'
+import type { Layout } from './layout'
 import { VIEW_HEIGHT, VIEW_WIDTH, type Vec2 } from '../types/GameState'
 
 /**
@@ -156,6 +157,49 @@ export function hitDartPosition(start: Vec2, target: Vec2, startMs: number, dead
   return {
     x: start.x + (target.x - start.x) * eased,
     y: start.y + (target.y - start.y) * eased,
+  }
+}
+
+/**
+ * レイアウト切替 (#28 レビュー M1) の際に、進行中の被弾演出が保持する
+ * 座標スナップショットを新レイアウトへ移す純粋関数。
+ *
+ * GameScene はダートの開始位置アンカー (hitDartAnchor)・計画の目標
+ * (hitDartPlan.target)・シネマティックのズーム焦点 (hitCinematic.focus)
+ * を旧レイアウトの座標のまま保持している。切替時にプレイヤーだけを
+ * 再配置してこれらを移さないと:
+ * - ダート中 (締切前 350ms) は旧 anchor→旧 target の補間が再配置済みの
+ *   プレイヤー位置を上書きし、「瞬間移動・位置の不連続は一切ない」
+ *   不変条件の例外になる
+ * - シネマティック中 (約 5 秒) は旧 focus のまま新レイアウトの窓で
+ *   hitCinematicCamera を計算し、ズーム先にカラスが居ない絵になりうる
+ * ため、3 点とも remapPointAcrossLayouts (所在エリアとセル内相対位置を
+ * 保つ再配置) で移す。計画の mode / bulletId / 開始・締切時刻は
+ * ゲーム内時間の話でありレイアウトに依らないため保持する。
+ * 入力は変更せず、null は null のまま返す。
+ */
+export type HitPresentationAnchors = {
+  /** ダートの開始位置アンカー。ダート中でなければ null */
+  dartAnchor: Vec2 | null
+  /** ダート計画。ダート中でなければ null */
+  dartPlan: HitDartPlan | null
+  /** シネマティックのズーム焦点。シネマティック中でなければ null */
+  cinematicFocus: Vec2 | null
+}
+
+export function remapHitPresentationAcrossLayouts(
+  anchors: HitPresentationAnchors,
+  from: Layout,
+  to: Layout,
+): HitPresentationAnchors {
+  const remap = (point: Vec2): Vec2 => remapPointAcrossLayouts(point, from, to)
+  return {
+    dartAnchor: anchors.dartAnchor === null ? null : remap(anchors.dartAnchor),
+    dartPlan:
+      anchors.dartPlan === null
+        ? null
+        : { ...anchors.dartPlan, target: remap(anchors.dartPlan.target) },
+    cinematicFocus: anchors.cinematicFocus === null ? null : remap(anchors.cinematicFocus),
   }
 }
 
