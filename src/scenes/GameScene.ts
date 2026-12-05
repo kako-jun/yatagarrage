@@ -79,10 +79,38 @@ type Vec2,
 } from '../types/GameState'
 
 const ENEMY_SPAWN_INTERVAL_MS = 1000
+/**
+ * 初回敵スポーン時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
+ * 開幕の時間軸が毎回固定だった問題への仕様変更で、出現位置・パターンと
+ * 同様に初回スポーン時刻も毎回変わるようにする。2 体目以降のスポーン
+ * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない
+ */
+export const FIRST_ENEMY_SPAWN_TIME_MIN_MS = 2000
+export const FIRST_ENEMY_SPAWN_TIME_MAX_MS = 3000
 const ENEMY_FALL_SPEED_MIN = 100
 const ENEMY_FALL_SPEED_MAX = 200
 const ENEMY_FIRE_INTERVAL_MIN = 800
 const ENEMY_FIRE_INTERVAL_MAX = 1500
+/**
+ * 初弾遅延のランダム範囲 (ms、スポーンから初発まで。#33)。
+ * 従来は 1500ms 固定で、初回スポーン時刻の固定と合わせて開幕の
+ * 初弾・初赤化の時刻が毎回同じになっていた。2 発目以降の射撃間隔
+ * (ENEMY_FIRE_INTERVAL_MIN/MAX) の意味は変えない
+ */
+export const FIRST_SHOT_DELAY_MIN_MS = 1000
+export const FIRST_SHOT_DELAY_MAX_MS = 2000
+/**
+ * 射撃間隔の抽選割合 ratio (0〜1) を初弾遅延 (ms) へ線形に写す純粋関数
+ * (#33)。ratio は spawnEnemy が射撃間隔の抽選値から導く割合で、この
+ * 関数は rng を消費しない (純粋計算のみ)。境界は ratio = 0 で
+ * FIRST_SHOT_DELAY_MIN_MS、ratio = 1 で FIRST_SHOT_DELAY_MAX_MS
+ */
+export function firstShotDelayFromRatio(ratio: number): number {
+return (
+FIRST_SHOT_DELAY_MIN_MS +
+ratio * (FIRST_SHOT_DELAY_MAX_MS - FIRST_SHOT_DELAY_MIN_MS)
+)
+}
 const BULLET_DEFAULT_LIFESPAN_MS = 6000
 const BULLET_DEFAULT_RADIUS = 4
 const ENEMY_RADIUS = 15
@@ -296,6 +324,22 @@ this.selectArea(index)
 
 initWithState(state: GameState): void {
 this.state = state
+// 開幕タイムラインのランダム化 (#33): 初回スポーン時刻を
+// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。スポーンの
+// ゲートは elapsedMs - enemySpawnAt >= ENEMY_SPAWN_INTERVAL_MS なので、
+// 抽選した初回スポーン時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
+// enemySpawnAt に入れる (復元 state では elapsedMs を起点にする。
+// nextScoreAt 等の他の初期時刻と同じ流儀)。
+// 抽選をここで行う理由: rng は GameScene 側にしか無く、
+// createInitialGameState は rng を持たない純粋な初期状態生成として
+// 保ちたいため (その enemySpawnAt = 1500 はここで上書きされる仮の値)。
+// rng 消費はゲーム開始時にこの 1 回だけで、spawnEnemy 内の既存の抽選
+// (vy → 候補 x → patternId → 射撃間隔) の回数・順序は変えない
+state.enemySpawnAt =
+state.elapsedMs +
+(FIRST_ENEMY_SPAWN_TIME_MIN_MS - ENEMY_SPAWN_INTERVAL_MS) +
+this.rng() *
+(FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
 this.scheduled = []
 this.nextEntityId = 1
 state.selectedArea = areaFromPoint(state.player.x, state.player.y)
@@ -1458,6 +1502,24 @@ break
 }
 }
 if (x === null) return
+// rng の消費順序は従来のオブジェクトリテラルの評価順 (vy → 候補 x →
+// patternId → 射撃間隔) のまま変えないため、patternId を先に確定させる
+const patternId = 1 + Math.floor(this.rng() * PATTERN_COUNT)
+const shootIntervalMs =
+ENEMY_FIRE_INTERVAL_MIN +
+this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
+// 初弾遅延のランダム化 (#33): 新しい rng 抽選は足さず、直前の射撃間隔の
+// 抽選値の割合を再利用して FIRST_SHOT_DELAY_MIN_MS〜MAX_MS の窓へ写す。
+// これにより spawnEnemy の rng 消費回数・順序 (vy → 候補 x →
+// patternId → 射撃間隔) は従来通りで、統合フック setRngSequence の
+// 再現性も保たれる。初弾遅延は全ての敵にこの同じ経路で適用する
+// (2 体目以降の敵の初弾もこの窓で決まる)。射撃間隔が長い敵ほど
+// 初弾も遅くなる相関が生じるが、敵ごとの「撃ち始める間合い」の
+// 個体差として一貫した写像になっている
+const firstShotDelayMs = firstShotDelayFromRatio(
+(shootIntervalMs - ENEMY_FIRE_INTERVAL_MIN) /
+(ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
+)
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
@@ -1466,12 +1528,10 @@ vx: 0,
 vy,
 radius: ENEMY_RADIUS,
 alive: true,
-patternId: 1 + Math.floor(this.rng() * PATTERN_COUNT),
+patternId,
 spawnedAt: this.state.elapsedMs,
-shootIntervalMs:
-ENEMY_FIRE_INTERVAL_MIN +
-this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN),
-nextShootAt: this.state.elapsedMs + 1500,
+shootIntervalMs,
+nextShootAt: this.state.elapsedMs + firstShotDelayMs,
 spiralAngle: 0,
 rotationAngle: 0,
 }

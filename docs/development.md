@@ -20,7 +20,7 @@ Node.js 22 以降推奨 (CI と揃える)。
 | `npm run lint:fix` | ESLint 自動修正 |
 | `npm run format` | Prettier フォーマット |
 | `npm run format:check` | Prettier チェックのみ |
-| `npm run test` | Vitest（ユニットテスト 514 件） |
+| `npm run test` | Vitest（ユニットテスト 521 件） |
 | `npm run test:integration` | 統合テスト（実ブラウザ + テストフック、詳細は下記） |
 
 ## 統合テスト (実ブラウザ)
@@ -39,13 +39,15 @@ npm run test:integration   # ビルド → dist 配信 → Chrome 駆動 → 判
   既知パスの順で解決し、見つからなければその旨を出して失敗する
 - 依存追加なし (素の Node + CDP)。vite dev サーバーは使わず、`dist/` を
   ハーネス内の軽量静的サーバーで配信する
-- 検査は全 41 項目: 基盤の疎通確認 (スモーク 16 項目) + セーフティネットの
+- 検査は全 59 項目: 基盤の疎通確認 (スモーク 16 項目) + セーフティネットの
   順序・不発発動・トレイル除去・長期/短期ネットの射程・スポーン時ガード・
   `spawnEnemy` の引き直しを検証する INT-01〜INT-15 と、レイアウト切替
   (#28) の状態保持・経路再計画・切替時の範囲外の敵の除去を検証する
   INT-16〜INT-19 と、被弾演出 (シネマティック / ダート) 進行中の切替で
-  焦点・アンカー・目標が新幾何へ移ることを検証する INT-20〜INT-21
-  (`tools/integration/cases.mjs`)
+  焦点・アンカー・目標が新幾何へ移ることを検証する INT-20〜INT-21 と、
+  開幕タイムラインのランダム化 (#33) の初回スポーン窓・初弾遅延窓の
+  境界 (1ms 刻み)・リスタート再抽選・安全マージンを検証する
+  INT-N / INT-D / INT-S / INT-L (`tools/integration/cases.mjs`)
 - 所要時間の目安: ビルド込みで約 1〜2 分。
   `node tools/integration/run.mjs --skip-build` でビルドを省略すると数十秒
 - ハーネスの基盤 API とケースの書き方は `tools/integration/README.md` を参照
@@ -72,6 +74,6 @@ GitHub Pages もしくは Cloudflare Pages で `dist/` を配信する。
 ## ブラウザ検証メモ
 
 - Chromium / Playwright で実機検証する場合、`?v=<n>` クエリで強制リロードできる (キャッシュ回避)
-- 開始直後 2.5 秒は無敵 + 初回スポーン待ちで何も起きないように見えるが正常
-- 固定プレイヤーで死亡まで約 6.15 秒
+- 開始直後 2.5 秒は無敵。初回スポーンは 2.0〜3.0 秒の窓で毎回変わる (#33) ため、無敵中に敵が現れることもあるが正常
+- 固定プレイヤーで死亡までの時間も、開幕の抽選 (初回スポーン時刻・初弾遅延) で毎回変わる
 - `[gameover]` ログを仕込みたい場合は `src/scenes/GameScene.ts` の onGameOver 直前に `console.log` を入れる
