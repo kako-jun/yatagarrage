@@ -1,4 +1,4 @@
-import type { BulletFlags } from '../types/GameState'
+import type { SpawnBulletInput } from '../game/patterns/types'
 
 /**
  * 統合テスト用フックの型定義 (Issue #22)。
@@ -13,19 +13,13 @@ import type { BulletFlags } from '../types/GameState'
  * ハーネス本体は tools/integration/ (素の Node + CDP、依存追加なし)。
  */
 
-/** 弾注入の指定。GameScene.spawnEnemyBullet の入力と同形 */
-export type IntegrationBulletSpec = {
-  x: number
-  y: number
-  vx: number
-  vy: number
-  color?: number
-  size?: number
-  lifespan?: number
-  flags?: BulletFlags
-  homingDelay?: number
-  wavePhase?: number
-}
+/**
+ * 弾注入の指定。patterns 層の SpawnBulletInput そのもの
+ * (GameScene は既に patterns 層に依存し、spawnEnemyBullet を
+ * PatternContext.spawn へそのまま渡しているため、別型で複製せず
+ * エイリアスで一本化する)
+ */
+export type IntegrationBulletSpec = SpawnBulletInput
 
 /** 1 時点のゲーム状態の観測スナップショット (JSON 化可能な値のみ) */
 export type IntegrationSnapshot = {
@@ -40,7 +34,10 @@ export type IntegrationSnapshot = {
   enemyCount: number
   /** エリアごとの危険度スコア (GameScene.updateDanger が算出した本物) */
   dangerScores: number[]
-  /** トレイルを持つエンティティ id 一覧 (TrailLayer.ids) */
+  /**
+   * 最後に add されてから remove / clear されていないエンティティ id 一覧
+   * (TrailLayer.ids)。点が全て減衰しきった後もキーは残る
+   */
   trailIds: number[]
   /** 不発フィードバック表示中の弾 id 一覧 (FizzleEffectLayer.activeSeeds) */
   fizzleSeeds: number[]
