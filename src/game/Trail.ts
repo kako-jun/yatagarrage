@@ -33,6 +33,11 @@ export class TrailLayer {
     this.trails.delete(id)
   }
 
+  /** 現在トレイルを持つエンティティ id の一覧 (統合テストの観測用) */
+  ids(): number[] {
+    return [...this.trails.keys()]
+  }
+
   clear(): void {
     this.trails.clear()
     this.graphics.clear()

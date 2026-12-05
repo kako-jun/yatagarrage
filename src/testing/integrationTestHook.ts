@@ -1,0 +1,106 @@
+import type { BulletFlags } from '../types/GameState'
+
+/**
+ * 統合テスト用フックの型定義 (Issue #22)。
+ *
+ * GameScene は happy-dom 環境ではインスタンス化できない (コンストラクタが
+ * 実 Canvas を要する AerialBackground を生成するため)、配線の統合テストは
+ * 本番ビルドを実ブラウザ (headless Chrome) で動かして行う。その際の
+ * 観測・シナリオ駆動の窓口がこのフックで、`?integration-test=1` の
+ * クエリパラメータがあるときだけ main.ts が window に生やす。
+ * 通常プレイ・通常ビルドの挙動には一切影響しない。
+ *
+ * ハーネス本体は tools/integration/ (素の Node + CDP、依存追加なし)。
+ */
+
+/** 弾注入の指定。GameScene.spawnEnemyBullet の入力と同形 */
+export type IntegrationBulletSpec = {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  color?: number
+  size?: number
+  lifespan?: number
+  flags?: BulletFlags
+  homingDelay?: number
+  wavePhase?: number
+}
+
+/** 1 時点のゲーム状態の観測スナップショット (JSON 化可能な値のみ) */
+export type IntegrationSnapshot = {
+  /** ゲームが開始され state が存在するか */
+  hasState: boolean
+  elapsedMs: number
+  gameOver: boolean
+  playerAlive: boolean
+  selectedArea: number
+  /** 実在する敵弾の id 一覧 */
+  enemyBulletIds: number[]
+  enemyCount: number
+  /** エリアごとの危険度スコア (GameScene.updateDanger が算出した本物) */
+  dangerScores: number[]
+  /** トレイルを持つエンティティ id 一覧 (TrailLayer.ids) */
+  trailIds: number[]
+  /** 不発フィードバック表示中の弾 id 一覧 (FizzleEffectLayer.activeSeeds) */
+  fizzleSeeds: number[]
+  /** stepFrames で手動駆動した累計フレーム数 */
+  steppedFrames: number
+}
+
+/** GameScene 側のフック (シーン内部の観測とシナリオ駆動) */
+export type GameSceneTestHook = {
+  getSnapshot: () => IntegrationSnapshot
+  /**
+   * 実 ticker の代わりに固定 deltaMs で update を frames 回進める。
+   * 呼び出し前に pauseTicker で実 ticker を止めること (二重に進む)。
+   * ゲームルールは本物の update を通る
+   */
+  stepFrames: (frames: number, deltaMs?: number) => void
+  /**
+   * 本物のスポーン経路 (spawnEnemyBullet) で弾を 1 発出す。
+   * スポーン時ガードに拒否されたら null、通れば弾の id を返す
+   */
+  injectBullet: (spec: IntegrationBulletSpec) => number | null
+  /**
+   * シナリオ構築専用: スポーン時ガードを通さず state へ直接弾を置く。
+   * 「詰み寸前」のような、ガードがある限り通常プレイでは作れない状態を
+   * 組むために使う。検証対象 (セーフティネット・危険度計算) 自体は
+   * この後の stepFrames で本物を通る
+   */
+  injectBulletDirect: (spec: IntegrationBulletSpec) => number
+  /** 実在する敵弾を全て取り除く (トレイルも一緒に除去)。シナリオ再構築用 */
+  clearEnemyBullets: () => void
+  /** 被弾でシナリオが中断しないよう無敵化する (解除も可) */
+  setInvincible: (invincible: boolean) => void
+  /**
+   * 本物の spawnEnemy を 1 回呼ぶ。rng の消費数から再抽選回数を逆算できる:
+   * 消費数 = 1 (落下速度) + 試行回数 (候補 x の抽選) + (スポーン成功時 2:
+   * patternId と射撃間隔)。決定論化は setRngSequence と組み合わせる
+   */
+  spawnEnemyNow: () => { spawned: boolean; rngCallsUsed: number }
+  /**
+   * スポーン抽選用の乱数源を、与えた数列を順に返すものへ差し替える。
+   * 数列が尽きたら最後の値を繰り返す
+   */
+  setRngSequence: (values: readonly number[]) => void
+  /** フック生成以降の rng 消費累計 (setRngSequence 前の本物 rng も数える) */
+  rngCallCount: () => number
+}
+
+/** window に生える統合テスト用フック全体 (main.ts が組み立てる) */
+export type IntegrationTestHook = GameSceneTestHook & {
+  version: 1
+  currentScene: () => string | null
+  /** タイトル画面を経由せずゲームを開始する (initWithState + シーン切替) */
+  startGame: () => void
+  /** 実 ticker を止める。以後の進行は stepFrames で決定的に進める */
+  pauseTicker: () => void
+  resumeTicker: () => void
+}
+
+declare global {
+  interface Window {
+    __yatagarrageTest?: IntegrationTestHook
+  }
+}

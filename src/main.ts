@@ -6,6 +6,7 @@ import { GameOverScene } from './scenes/GameOverScene'
 import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
 import { showVisitCounter } from './lib/visit-counter'
+import type { IntegrationTestHook } from './testing/integrationTestHook'
 import { createInitialGameState, VIEW_HEIGHT, VIEW_WIDTH } from './types/GameState'
 
 const VIEW_ASPECT = VIEW_WIDTH / VIEW_HEIGHT
@@ -88,6 +89,24 @@ async function bootstrap(): Promise<void> {
       debugScene.update(ticker)
     }
   })
+
+  // 統合テスト用フック (Issue #22): ?integration-test=1 のときだけ
+  // window に生やす。通常プレイ・通常ビルドの挙動には一切影響しない。
+  // ハーネスは tools/integration/ (本番ビルド + headless Chrome + CDP)
+  if (new URLSearchParams(window.location.search).has('integration-test')) {
+    const hook: IntegrationTestHook = {
+      version: 1,
+      ...gameScene.createTestHook(),
+      currentScene: () => sceneManager.current,
+      startGame: () => {
+        gameScene.initWithState(createInitialGameState())
+        sceneManager.show('game')
+      },
+      pauseTicker: () => app.ticker.stop(),
+      resumeTicker: () => app.ticker.start(),
+    }
+    window.__yatagarrageTest = hook
+  }
 }
 
 void bootstrap()

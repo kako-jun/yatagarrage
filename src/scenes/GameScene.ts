@@ -38,6 +38,7 @@ SpawnGuard,
 import { TrailLayer} from '../game/Trail'
 import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
+import type { GameSceneTestHook} from '../testing/integrationTestHook'
 import {
 Bullet,
 BulletFlags,
@@ -296,6 +297,111 @@ this.updateUI()
 if (!this.state.player.alive &&!this.state.gameOver) {
 this.state.gameOver = true
 this.onGameOver?.(this.state.score)
+}
+}
+
+/**
+ * 統合テスト用フックの生成 (Issue #22、型は testing/integrationTestHook.ts)。
+ * main.ts が `?integration-test=1` のときだけ呼び、結果を window に載せる。
+ * 通常プレイでは一切呼ばれない。公開するのは観測とシナリオ駆動の最小限で、
+ * 危険度計算・スポーン時ガード・セーフティネット等のゲームルール自体は
+ * 迂回しない (injectBullet は本物の spawnEnemyBullet を通す)。
+ */
+createTestHook(): GameSceneTestHook {
+let steppedFrames = 0
+let rngCalls = 0
+// rng の消費数を数える (spawnEnemy の再抽選回数の観測用)。
+// フック生成時 = テストモードでしか差し替わらない
+const baseRng = this.rng
+this.rng = () => {
+rngCalls++
+return baseRng()
+}
+return {
+getSnapshot: () => {
+const state = this.state
+return {
+hasState: state !== null,
+elapsedMs: state?.elapsedMs ?? 0,
+gameOver: state?.gameOver ?? false,
+playerAlive: state?.player.alive ?? false,
+selectedArea: state?.selectedArea ?? -1,
+enemyBulletIds: state ? state.enemyBullets.map(b => b.id) : [],
+enemyCount: state?.enemies.length ?? 0,
+dangerScores: state ? [...state.dangerScores] : [],
+trailIds: this.trailLayer.ids(),
+fizzleSeeds: this.fizzleLayer.activeSeeds(),
+steppedFrames,
+}
+},
+stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {
+for (let i = 0; i < frames; i++) {
+this.update({ deltaMS: deltaMs } as unknown as Ticker)
+steppedFrames++
+}
+},
+injectBullet: spec => {
+const bullet = this.spawnEnemyBullet(spec)
+return bullet ? bullet.id : null
+},
+injectBulletDirect: spec => {
+if (!this.state) return -1
+const state = this.state
+// 弾オブジェクトの組み立ては spawnEnemyBullet と同形に揃える。
+// 違うのはスポーン時ガードを通さない点だけで、「詰み寸前」の
+// シナリオ構築専用 (検証対象のネット・危険度は本物を通す)
+const bullet: Bullet = {
+id: this.nextEntityId++,
+x: spec.x,
+y: spec.y,
+vx: spec.vx,
+vy: spec.vy,
+radius: bulletHitboxRadius(spec.size ?? BULLET_DEFAULT_RADIUS),
+alive: true,
+color: spec.color ?? COLORS.enemyBullet,
+size: spec.size ?? BULLET_DEFAULT_RADIUS,
+spawnedAt: state.elapsedMs,
+lifespan: spec.lifespan ?? BULLET_DEFAULT_LIFESPAN_MS,
+flags: spec.flags ?? {},
+data: {
+homingDelay: spec.homingDelay,
+wavePhase: spec.wavePhase,
+},
+}
+if (bullet.flags.twoStage) {
+bullet.data.stageSwitchAt = state.elapsedMs + 500
+}
+state.enemyBullets.push(bullet)
+return bullet.id
+},
+clearEnemyBullets: () => {
+if (!this.state) return
+for (const bullet of this.state.enemyBullets) {
+this.trailLayer.remove(bullet.id)
+}
+this.state.enemyBullets = []
+},
+setInvincible: invincible => {
+if (!this.state) return
+this.state.invincibleUntilMs = invincible ? Number.MAX_SAFE_INTEGER : 0
+},
+spawnEnemyNow: () => {
+if (!this.state) return { spawned: false, rngCallsUsed: 0 }
+const before = this.state.enemies.length
+const callsBefore = rngCalls
+this.spawnEnemy()
+return { spawned: this.state.enemies.length > before, rngCallsUsed: rngCalls - callsBefore }
+},
+setRngSequence: values => {
+let index = 0
+this.rng = () => {
+rngCalls++
+const value = values[Math.min(index, values.length - 1)] ?? 0.5
+index++
+return value
+}
+},
+rngCallCount: () => rngCalls,
 }
 }
 
