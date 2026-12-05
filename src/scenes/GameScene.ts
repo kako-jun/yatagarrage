@@ -38,10 +38,9 @@ SpawnGuard,
 import { TrailLayer} from '../game/Trail'
 import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
-import type { GameSceneTestHook} from '../testing/integrationTestHook'
+import type { GameSceneTestHook, IntegrationBulletSpec} from '../testing/integrationTestHook'
 import {
 Bullet,
-BulletFlags,
 Enemy,
 ENEMY_SPAWN_Y,
 GameState,
@@ -347,30 +346,11 @@ return bullet ? bullet.id : null
 injectBulletDirect: spec => {
 if (!this.state) return -1
 const state = this.state
-// 弾オブジェクトの組み立ては spawnEnemyBullet と同形に揃える。
-// 違うのはスポーン時ガードを通さない点だけで、「詰み寸前」の
-// シナリオ構築専用 (検証対象のネット・危険度は本物を通す)
-const bullet: Bullet = {
-id: this.nextEntityId++,
-x: spec.x,
-y: spec.y,
-vx: spec.vx,
-vy: spec.vy,
-radius: bulletHitboxRadius(spec.size ?? BULLET_DEFAULT_RADIUS),
-alive: true,
-color: spec.color ?? COLORS.enemyBullet,
-size: spec.size ?? BULLET_DEFAULT_RADIUS,
-spawnedAt: state.elapsedMs,
-lifespan: spec.lifespan ?? BULLET_DEFAULT_LIFESPAN_MS,
-flags: spec.flags ?? {},
-data: {
-homingDelay: spec.homingDelay,
-wavePhase: spec.wavePhase,
-},
-}
-if (bullet.flags.twoStage) {
-bullet.data.stageSwitchAt = state.elapsedMs + 500
-}
+// 弾オブジェクトの組み立ては spawnEnemyBullet と共有の
+// createEnemyBullet を使う。違うのはスポーン時ガードを通さない
+// 点だけで、「詰み寸前」のシナリオ構築専用
+// (検証対象のネット・危険度は本物を通す)
+const bullet = this.createEnemyBullet(spec, state.elapsedMs)
 state.enemyBullets.push(bullet)
 return bullet.id
 },
@@ -1138,19 +1118,12 @@ enemy.spiralAngle = spiralRef.value
 enemy.rotationAngle = rotationRef.value
 }
 
-private spawnEnemyBullet(input: {
-x: number
-y: number
-vx: number
-vy: number
-color?: number
-size?: number
-lifespan?: number
-flags?: BulletFlags
-homingDelay?: number
-wavePhase?: number
-}): Bullet | null {
-if (!this.state) return null
+/**
+ * 敵弾オブジェクトの組み立て (spawnEnemyBullet とテストフックの
+ * injectBulletDirect で共有)。id の採番もここで行う。
+ * スポーン時ガードの判定と state への追加は呼び出し側の責務。
+ */
+private createEnemyBullet(input: IntegrationBulletSpec, spawnedAt: number): Bullet {
 const bullet: Bullet = {
 id: this.nextEntityId++,
 x: input.x,
@@ -1163,7 +1136,7 @@ radius: bulletHitboxRadius(input.size?? BULLET_DEFAULT_RADIUS),
 alive: true,
 color: input.color?? COLORS.enemyBullet,
 size: input.size?? BULLET_DEFAULT_RADIUS,
-spawnedAt: this.state.elapsedMs,
+spawnedAt,
 lifespan: input.lifespan?? BULLET_DEFAULT_LIFESPAN_MS,
 flags: input.flags?? {},
 data: {
@@ -1172,8 +1145,14 @@ wavePhase: input.wavePhase,
 },
 }
 if (bullet.flags.twoStage) {
-bullet.data.stageSwitchAt = this.state.elapsedMs + 500
+bullet.data.stageSwitchAt = spawnedAt + 500
 }
+return bullet
+}
+
+private spawnEnemyBullet(input: IntegrationBulletSpec): Bullet | null {
+if (!this.state) return null
+const bullet = this.createEnemyBullet(input, this.state.elapsedMs)
 // 安全エリア保証 (spawnGuard): この弾を出すと先読み期間内に
 // 全 9 エリアが同時に赤くなる (詰み) ならスポーンしない。
 // 敵弾のスポーンは通常・遅延 (scheduleDelay) とも全てここを通る
