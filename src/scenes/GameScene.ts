@@ -648,10 +648,9 @@ hitCinematicElapsedRealMs: this.hitCinematic?.elapsedRealMs ?? null,
 hitDartMode: this.hitDartPlan?.mode ?? null,
 trailPointCounts: (() => {
 const counts: Record<string, number> = {}
-const trails = (
-this.trailLayer as unknown as { trails: Map<number, unknown[]> }
-).trails
-for (const [id, points] of trails) counts[String(id)] = points.length
+for (const [id, count] of this.trailLayer.pointCounts()) {
+counts[String(id)] = count
+}
 return counts
 })(),
 }

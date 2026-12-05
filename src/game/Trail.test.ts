@@ -69,6 +69,31 @@ describe('TrailLayer の split 表示 (プレイヤートレイルの分離: #32
     expect(normalGoneAt).toBe(splitGoneAt)
   })
 
+  it('U-27 pointCounts() は id ごとの現在点数を返し、remove / clear が反映される', () => {
+    const layer = new TrailLayer(0)
+    layer.add(0, 10, 10, 0xff0000, 3)
+    layer.add(0, 11, 11, 0xff0000, 3)
+    layer.add(5, 20, 20, 0x00ff00, 3)
+    expect(layer.pointCounts()).toEqual(
+      new Map([
+        [0, 2],
+        [5, 1],
+      ]),
+    )
+    layer.remove(5)
+    expect(layer.pointCounts()).toEqual(new Map([[0, 2]]))
+    layer.clear()
+    expect(layer.pointCounts()).toEqual(new Map())
+  })
+
+  it('U-28 pointCounts() は点が全て減衰しきった id もキーとして残し 0 を返す (ids() と同じ意味論)', () => {
+    const layer = new TrailLayer(0)
+    layer.add(5, 20, 20, 0x00ff00, 3)
+    for (let i = 0; i < 20; i++) layer.update()
+    expect(layer.ids()).toEqual([5])
+    expect(layer.pointCounts()).toEqual(new Map([[5, 0]]))
+  })
+
   it('U-26 clear() で split 側の描画も通常側と一緒に消える', () => {
     const layer = new TrailLayer(0)
     layer.add(0, 10, 10, 0xff0000, 3)

@@ -55,6 +55,17 @@ export class TrailLayer {
     return [...this.trails.keys()]
   }
 
+  /**
+   * id ごとの現在のトレイル点数 (統合テストの観測用、読み取り専用)。
+   * ids() と同じく、点が全て減衰しきった後もキーは残り、その場合は
+   * 0 を返す
+   */
+  pointCounts(): Map<number, number> {
+    const counts = new Map<number, number>()
+    for (const [id, trail] of this.trails) counts.set(id, trail.length)
+    return counts
+  }
+
   clear(): void {
     this.trails.clear()
     this.graphics.clear()

@@ -102,6 +102,30 @@ describe('PixelFireworkLayer (花火・弾レイヤーのドット化: #32 / U-1
     expect(textureOf(layer).source.pixelHeight).toBe(240)
   })
 
+  it('U-27 横向きでは Sprite の表示寸法 (width/height) が論理ビュー寸法 800x600 になる', () => {
+    const layer = new PixelFireworkLayer()
+    const sprite = spriteOf(layer)
+    expect(sprite.width).toBe(LANDSCAPE_LAYOUT.viewWidth)
+    expect(sprite.height).toBe(LANDSCAPE_LAYOUT.viewHeight)
+    expect(sprite.width).toBe(800)
+    expect(sprite.height).toBe(600)
+  })
+
+  it('U-28 縦向きでは Sprite の表示寸法が 450x800 になり、setLayout の切替後も追随する', () => {
+    const portrait = new PixelFireworkLayer(PORTRAIT_LAYOUT)
+    expect(spriteOf(portrait).width).toBe(PORTRAIT_LAYOUT.viewWidth)
+    expect(spriteOf(portrait).height).toBe(PORTRAIT_LAYOUT.viewHeight)
+    expect(spriteOf(portrait).width).toBe(450)
+    expect(spriteOf(portrait).height).toBe(800)
+    const layer = new PixelFireworkLayer()
+    layer.setLayout(PORTRAIT_LAYOUT)
+    expect(spriteOf(layer).width).toBe(450)
+    expect(spriteOf(layer).height).toBe(800)
+    layer.setLayout(LANDSCAPE_LAYOUT)
+    expect(spriteOf(layer).width).toBe(800)
+    expect(spriteOf(layer).height).toBe(600)
+  })
+
   it('DT-3-6 renderer 未接続のまま縦向きで生成しても content は container の子で、RT は 180x320', () => {
     const layer = new PixelFireworkLayer(PORTRAIT_LAYOUT)
     expect(layer.content.parent).toBe(layer.container)
