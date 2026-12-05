@@ -64,9 +64,23 @@ describe('createInitialGameState', () => {
     expect(state.invincibleUntilMs).toBe(2500)
   })
 
-  it('schedules first enemy spawn ~1000ms after start (enemySpawnAt=1500)', () => {
+  // UT-1 (#33): enemySpawnAt は仮の値のまま。実際の初回スポーン時刻は
+  // GameScene.initWithState が rng で 2000〜3000ms の窓から抽選して
+  // 上書きするため、ここでは「初期状態生成時点では 1500 で固定」という
+  // ことだけを守る (窓の境界は統合テスト INT-N1〜N4 が守る)
+  it('keeps enemySpawnAt at the placeholder 1500 (initWithState overwrites it with the drawn first-spawn time)', () => {
     const state = createInitialGameState()
     expect(state.enemySpawnAt).toBe(1500)
+  })
+
+  // UT-2 (#33): createInitialGameState は rng を持たない純粋な生成で、
+  // 開幕抽選はここでは起きていないこと。2 回呼んで全フィールドが
+  // 決定的に一致すれば、生成のたびに変わる値 (抽選結果) は混ざっていない
+  it('is pure: two calls return deeply equal states (no opening draw happens here)', () => {
+    const first = createInitialGameState()
+    const second = createInitialGameState()
+    expect(first).not.toBe(second)
+    expect(first).toEqual(second)
   })
 
   it('starts with empty entity arrays', () => {

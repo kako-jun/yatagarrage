@@ -350,6 +350,11 @@ export class GameDriver {
     )
   }
 
+  /** フック生成以降の rng 消費累計 (#33 の開幕抽選・ゲート再試行の観測用) */
+  async rngCallCount() {
+    return this.page.evaluate(`window.__yatagarrageTest.rngCallCount()`)
+  }
+
   /** スナップショットが条件を満たすまで step とポーリングを繰り返す */
   async stepUntil(predicate, { maxFrames = 600, stepSize = 10, description = 'condition' } = {}) {
     let snapshot = await this.snapshot()

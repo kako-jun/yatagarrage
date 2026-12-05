@@ -1,8 +1,10 @@
-// 統合テストケース INT-01〜INT-35 (Issue #22、INT-16〜19 は #28、
+// 統合テストケース INT-01〜INT-35 + INT-N / INT-D / INT-S / INT-L (Issue #22、
+// INT-16〜19 は #28、
 // INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線、
 // INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線、
 // INT-34〜35 は #32 のレビュー指摘 M-1 / N-1: シネマティック中の
-// セーフティネットによる凍結弾の除去防止とカラスのトレイル追加停止)
+// セーフティネットによる凍結弾の除去防止とカラスのトレイル追加停止、
+// INT-N / INT-D / INT-S / INT-L は #33: 開幕タイムラインのランダム化)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -945,5 +947,322 @@ export async function runIntegrationCases({ driver, server, check }) {
     'INT-31 統合実行中の console error / warn と未捕捉例外が 0 件',
     Array.isArray(consoleIssues) && consoleIssues.length === 0,
     `issues = ${JSON.stringify(consoleIssues).slice(0, 400)}`,
+  )
+
+  // ============================================================ セッション H〜U
+  // INT-N / INT-D / INT-S / INT-L (#33): 開幕タイムラインのランダム化。
+  //
+  // 前提条件 (開始手順の必須順序): 新規セッションでは open() →
+  // setRngSequence() → start() の順で始める。開始後に数列を差しても
+  // initWithState の開幕抽選 (rng 1 回) は終わっているため、開幕を
+  // 決定論化できない (現行 freshGame の順序では守れないので、以下の
+  // セッションでは freshGame を使わず startWithSequence を使う)。
+  //
+  // 検証済みの数式:
+  // - 初回スポーン絶対時刻 T = 2000 + 1000·r (r = 開始時に消費する rng)。
+  //   スポーンゲートは elapsedMs - enemySpawnAt >= 1000 の等号含みで発火
+  // - 初弾遅延 D = 1000 + 1000·s (s = 射撃間隔の抽選値。間隔 I = 800 + 700·s)。
+  //   発射判定は elapsedMs >= nextShootAt の等号含み。新規抽選は無く、
+  //   spawnEnemy の rng 消費は従来通り (成功時 4、引き直し成功時 6/11、
+  //   全滅時 9)
+  // - 観測シームの限界: スナップショットは enemySpawnAt / nextShootAt を
+  //   公開していないため、観測できるのは enemyCount の遷移フレームと
+  //   enemyBulletIds の出現フレームのみ。deltaMs=1 の 1ms 刻みで境界を詰める
+  // - gate 経由スポーンの数列は [r, vy, 候補x, patternId, s] の順、
+  //   spawnEnemyNow の数列は [vy, 候補x…, patternId, s] の順 (s は最後)。
+  //   patternId 位置は 0 (パターン 1: 扇状 5-way、即時発射で初弾を
+  //   観測できる) に固定する。1 を入れると patternId が範囲外になる
+  //   ハザードがあるため使わない
+  // - 担保外: 復元 state (elapsedMs > 0) での起点相対スポーンは、現行
+  //   フックに任意 state 注入の窓口が無く検証不能なため対象外とする
+  const startWithSequence = async (sequence, { invincible = true } = {}) => {
+    await driver.open(server.baseUrl)
+    await driver.setRngSequence(sequence)
+    await driver.start()
+    if (invincible) await driver.setInvincible(true)
+  }
+
+  // ---- セッション H: INT-N1 (r=0 のスポーン境界) + INT-D1 (s=0 の初弾
+  // 境界) + INT-S3 (合算境界)。数列 [r, vy, x, patternId, s] = [0, .5, .5, 0, 0]
+  await startWithSequence([0, 0.5, 0.5, 0, 0])
+  await driver.step(1999, 1)
+  snapshot = await driver.snapshot()
+  const noEnemyAt1999 = snapshot.enemyCount === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N1 初回スポーン下限: r=0 で 1999ms は敵0、2000ms で敵1 (窓の下限が閉区間)',
+    noEnemyAt1999 && snapshot.enemyCount === 1,
+    `enemyCount at 2000ms = ${snapshot.enemyCount}`,
+  )
+  await driver.step(999, 1)
+  snapshot = await driver.snapshot()
+  const noBulletAt2999 = snapshot.enemyBulletIds.length === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-D1 初弾遅延下限: s=0 でスポーン (2000ms) の +999ms は弾なし、+1000ms で初弾',
+    noBulletAt2999 && snapshot.enemyBulletIds.length > 0,
+    `bullets at 3000ms = ${snapshot.enemyBulletIds.length}`,
+  )
+  check(
+    'INT-S3 合算境界: r=0 かつ s=0 で初発は絶対時刻 3000ms (2999ms では弾なし)',
+    noBulletAt2999 && snapshot.elapsedMs === 3000 && snapshot.enemyBulletIds.length > 0,
+    `elapsedMs = ${snapshot.elapsedMs}, bullets = ${snapshot.enemyBulletIds.length}`,
+  )
+
+  // ---- セッション I: INT-N2 (r=0.5)
+  await startWithSequence([0.5, 0.5, 0.5, 0, 0])
+  await driver.step(2499, 1)
+  snapshot = await driver.snapshot()
+  const noEnemyAt2499 = snapshot.enemyCount === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N2 初回スポーン中点: r=0.5 で 2499ms は敵0、2500ms で敵1',
+    noEnemyAt2499 && snapshot.enemyCount === 1,
+    `enemyCount at 2500ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション J: INT-N3 (r=0.999)
+  await startWithSequence([0.999, 0.5, 0.5, 0, 0])
+  await driver.step(2998, 1)
+  snapshot = await driver.snapshot()
+  const noEnemyAt2998 = snapshot.enemyCount === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N3 初回スポーン上限手前: r=0.999 で 2998ms は敵0、2999ms で敵1',
+    noEnemyAt2998 && snapshot.enemyCount === 1,
+    `enemyCount at 2999ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション K: INT-N4 (r=1 で上限が閉区間)
+  await startWithSequence([1, 0.5, 0.5, 0, 0])
+  await driver.step(2999, 1)
+  snapshot = await driver.snapshot()
+  const noEnemyAt2999 = snapshot.enemyCount === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N4 初回スポーン上限: r=1 で 2999ms は敵0、3000ms で敵1 (窓の上限が閉区間)',
+    noEnemyAt2999 && snapshot.enemyCount === 1,
+    `enemyCount at 3000ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション L: INT-N5 (リスタート再抽選)。単一数列で通す:
+  // [開始1回目 r=0, 敵1の vy/x/pattern/s, 開始2回目 r=0.5, 敵2の vy/x/pattern/s]
+  await startWithSequence([0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0.5, 0, 0])
+  await driver.step(2000, 1)
+  const firstRunCount = (await driver.snapshot()).enemyCount
+  await driver.start()
+  await driver.setInvincible(true)
+  snapshot = await driver.snapshot()
+  const clearedOnRestart = snapshot.enemyCount === 0 && snapshot.elapsedMs === 0
+  await driver.step(2499, 1)
+  const beforeSecondSpawn = (await driver.snapshot()).enemyCount
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N5 リスタート再抽選: 2 回目の開始で旧敵は残らず、スポーンは開始抽選の 2 回目 (r=0.5) に従い 2500ms',
+    firstRunCount === 1 &&
+      clearedOnRestart &&
+      beforeSecondSpawn === 0 &&
+      snapshot.enemyCount === 1,
+    `first = ${firstRunCount}, cleared = ${clearedOnRestart}, at 2499ms = ${beforeSecondSpawn}, at 2500ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション M: INT-N6 (二重開始)。rngCallCount は絶対値でなく
+  // 開始前後の差分で見る (開始抽選が 2 回で +2 になることだけを守る)
+  await driver.open(server.baseUrl)
+  const countBeforeStarts = await driver.rngCallCount()
+  await driver.setRngSequence([0.5, 0.25, 0.5, 0.5, 0, 0])
+  await driver.start()
+  await driver.start()
+  await driver.setInvincible(true)
+  const countAfterStarts = await driver.rngCallCount()
+  await driver.step(2249, 1)
+  const beforeDoubleSpawn = (await driver.snapshot()).enemyCount
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-N6 二重開始: フレームを進めず startGame 連続 2 回でも例外なく rng 消費は +2、スポーンは 2 回目の抽選 (r=0.25 → 2250ms) に従う',
+    countAfterStarts - countBeforeStarts === 2 &&
+      beforeDoubleSpawn === 0 &&
+      snapshot.enemyCount === 1,
+    `rngDiff = ${countAfterStarts - countBeforeStarts}, enemyCount at 2250ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション N: INT-D2 (gate 経由、s=0.5)。スポーン S = 2000ms
+  await startWithSequence([0, 0.5, 0.5, 0, 0.5])
+  await driver.step(2000, 1)
+  const spawnedD2 = (await driver.snapshot()).enemyCount === 1
+  await driver.step(1499, 1)
+  snapshot = await driver.snapshot()
+  const noBulletAt3499 = snapshot.enemyBulletIds.length === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-D2 初弾遅延中点: s=0.5 でスポーン +1499ms は弾なし、+1500ms で初弾',
+    spawnedD2 && noBulletAt3499 && snapshot.enemyBulletIds.length > 0,
+    `bullets at S+1500ms = ${snapshot.enemyBulletIds.length}`,
+  )
+
+  // ---- セッション O: INT-D3 (gate 経由、s=0.999)。スポーン S = 2000ms。
+  // D1 (1000) → D2 (1500) → D3 (1999) の横並びで写像の単調性も担保する
+  await startWithSequence([0, 0.5, 0.5, 0, 0.999])
+  await driver.step(2000, 1)
+  const spawnedD3 = (await driver.snapshot()).enemyCount === 1
+  await driver.step(1998, 1)
+  snapshot = await driver.snapshot()
+  const noBulletAt3998 = snapshot.enemyBulletIds.length === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-D3 初弾遅延上限手前: s=0.999 でスポーン +1998ms は弾なし、+1999ms で初弾',
+    spawnedD3 && noBulletAt3998 && snapshot.enemyBulletIds.length > 0,
+    `bullets at S+1999ms = ${snapshot.enemyBulletIds.length}`,
+  )
+
+  // ---- セッション P: INT-D4 (spawnEnemyNow の敵の初弾) + INT-D7 (2 発目
+  // は射撃間隔 I)。開始抽選 r=0.999 で gate は 2999ms まで来ないため、
+  // 観測窓 (〜1800ms) は spawnEnemyNow の敵だけで決まる
+  await startWithSequence([0.999])
+  await driver.setRngSequence([0.5, 0.5, 0, 0])
+  const spawnD4 = await driver.spawnEnemyNow()
+  await driver.step(999, 1)
+  snapshot = await driver.snapshot()
+  const noBulletAt999 = snapshot.enemyBulletIds.length === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  const firstShotIds = snapshot.enemyBulletIds
+  check(
+    'INT-D4 2体目以降も同じ写像: spawnEnemyNow の敵も s=0 でスポーン +999ms は弾なし、+1000ms で初弾 (rng 消費 4)',
+    spawnD4.spawned === true &&
+      spawnD4.rngCallsUsed === 4 &&
+      noBulletAt999 &&
+      firstShotIds.length > 0,
+    `spawn = ${JSON.stringify(spawnD4)}, bullets at +1000ms = ${firstShotIds.length}`,
+  )
+  // 2 発目の観測は id の差分で取る (1 発目の弾がカリングで消えても、
+  // 「新しい id が出ていない」こと自体は壊れないため)
+  await driver.step(799, 1)
+  snapshot = await driver.snapshot()
+  const noNewBulletAt1799 = snapshot.enemyBulletIds.every(id => firstShotIds.includes(id))
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-D7 2発目は射撃間隔 I で来る: s=0 では初弾 (+1000ms) の +799ms まで新弾なし、+800ms (I=800) で新弾が出る',
+    noNewBulletAt1799 && snapshot.enemyBulletIds.some(id => !firstShotIds.includes(id)),
+    `bullets at +1800ms = ${snapshot.enemyBulletIds.length}`,
+  )
+
+  // ---- セッション Q: INT-D5 (引き直し成功時も遅延は s のみで決まる)。
+  // 既存敵 A は s=0.999 で初弾が 1999ms のため、1000ms 時点の弾は
+  // 引き直し敵 B (s=0) の初弾だと特定できる
+  await startWithSequence([0.999])
+  await driver.setRngSequence([0.5, 0.5, 0, 0.999])
+  const spawnD5A = await driver.spawnEnemyNow()
+  await driver.setRngSequence([0.5, 0.5, 0.5, 0.0, 0, 0])
+  const spawnD5B = await driver.spawnEnemyNow()
+  await driver.step(999, 1)
+  snapshot = await driver.snapshot()
+  const noBulletAt999D5 = snapshot.enemyBulletIds.length === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-D5 引き直し成功時も遅延は s のみ: 消費 6 (候補x×3) の敵も s=0 でスポーン +1000ms に初弾',
+    spawnD5A.spawned === true &&
+      spawnD5B.spawned === true &&
+      spawnD5B.rngCallsUsed === 6 &&
+      noBulletAt999D5 &&
+      snapshot.enemyBulletIds.length > 0,
+    `spawnB = ${JSON.stringify(spawnD5B)}, bullets at +1000ms = ${snapshot.enemyBulletIds.length}`,
+  )
+
+  // ---- セッション R: INT-D6 (gate の全試行失敗と次回試行)。
+  // gate (2000ms) の直前に x=430・vy=150 の敵を置き、gate の候補を
+  // 全て x=430 (数列の末尾反復) にすると既存敵と寄与が重なり全滅する
+  await startWithSequence([0])
+  await driver.step(1999, 1)
+  await driver.setRngSequence([0.5, 0.5, 0, 0.999])
+  const spawnD6A = await driver.spawnEnemyNow()
+  await driver.setRngSequence([0.5])
+  const countBeforeGate = await driver.rngCallCount()
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  const countAfterGate = await driver.rngCallCount()
+  check(
+    'INT-D6a gate 全試行失敗: 全候補が弾かれると敵は増えず、rng 消費は 9 (vy + 候補x×8)',
+    spawnD6A.spawned === true &&
+      snapshot.enemyCount === 1 &&
+      countAfterGate - countBeforeGate === 9,
+    `enemyCount = ${snapshot.enemyCount}, rngDiff = ${countAfterGate - countBeforeGate}`,
+  )
+  await driver.step(999, 1)
+  snapshot = await driver.snapshot()
+  const countAt2999 = snapshot.enemyCount
+  const rngAt2999 = await driver.rngCallCount()
+  await driver.step(1, 1)
+  const rngAt3000 = await driver.rngCallCount()
+  check(
+    'INT-D6b 次回試行は +1000ms 後: 2999ms までは再試行せず (敵数・消費不変)、3000ms で gate が再試行する (消費が増える)',
+    countAt2999 === 1 && rngAt2999 === countAfterGate && rngAt3000 > rngAt2999,
+    `rng 2999ms = ${rngAt2999}, 3000ms = ${rngAt3000}`,
+  )
+
+  // ---- セッション S: INT-S1 (安全マージン)。無敵化はしない (本物の
+  // 無敵期間 2500ms で見る)。s=0.999 で初弾は 3999ms のため、無敵期間中は
+  // 敵本体だけの寄与 (最大でも 1 体 1.7 程度) しか危険度に乗らない
+  await startWithSequence([0, 0.5, 0.5, 0, 0.999], { invincible: false })
+  let allSafeDuringInvincibility = true
+  let spawnedDuringInvincibility = false
+  let aliveThroughInvincibility = false
+  for (let t = 0; t < 2500; t += 25) {
+    await driver.step(25, 1)
+    snapshot = await driver.snapshot()
+    if (!snapshot.dangerScores.every(score => score < 2.2)) {
+      allSafeDuringInvincibility = false
+    }
+    if (snapshot.enemyCount === 1) spawnedDuringInvincibility = true
+    aliveThroughInvincibility = snapshot.playerAlive && !snapshot.gameOver
+  }
+  check(
+    'INT-S1 安全マージン: r=0 のスポーン (2000ms) が無敵期間内でも、無敵終了 (2500ms) まで全エリア dangerScores < 2.2 かつプレイヤー生存',
+    allSafeDuringInvincibility && spawnedDuringInvincibility && aliveThroughInvincibility,
+    `dangerScores at 2500ms = ${JSON.stringify(snapshot.dangerScores.map(s => Math.round(s * 100) / 100))}`,
+  )
+
+  // ---- セッション T: INT-S2 (2 体目は gate 間隔であって再抽選ではない)。
+  // 数列: [r=0, 敵1の vy/x/pattern/s=0.999, 敵2の vy/x=110/pattern/s]
+  await startWithSequence([0, 0.5, 0.5, 0, 0.999, 0.5, 0.0, 0, 0.999])
+  await driver.step(2999, 1)
+  snapshot = await driver.snapshot()
+  const countAt2999S2 = snapshot.enemyCount
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-S2 2体目は gate 間隔: 初回スポーン (2000ms) から 1000ms 後の 3000ms に 2 体目が出る',
+    countAt2999S2 === 1 && snapshot.enemyCount === 2,
+    `enemyCount at 2999ms = ${countAt2999S2}, at 3000ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション U: INT-L1 (縦向きでも開幕抽選は同じ)。
+  // setLayoutById は ticker を止めたまま step で進める (再開すると
+  // refreshLayout が本番レイアウトへ戻すため)
+  await driver.open(server.baseUrl)
+  await driver.setRngSequence([0.5, 0.5, 0.5, 0, 0])
+  await driver.setLayout('portrait')
+  await driver.start()
+  await driver.setInvincible(true)
+  await driver.step(2499, 1)
+  snapshot = await driver.snapshot()
+  const noEnemyAt2499Portrait = snapshot.enemyCount === 0
+  await driver.step(1, 1)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-L1 縦向きでも開幕抽選は同じ: portrait で r=0.5 のスポーンは 2500ms (2499ms では敵0)',
+    noEnemyAt2499Portrait && snapshot.enemyCount === 1 && snapshot.layoutId === 'portrait',
+    `layoutId = ${snapshot.layoutId}, enemyCount at 2500ms = ${snapshot.enemyCount}`,
   )
 }

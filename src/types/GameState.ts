@@ -138,6 +138,8 @@ export const createInitialGameState = (layout: Layout = getActiveLayout()): Game
   enemies: [],
   enemyBullets: [],
   lastFiredAt: 0,
+  // 仮の値。実際の初回スポーン時刻は GameScene.initWithState が rng で
+  // 抽選して上書きする (#33)。スポーン後は「前回スポーン時刻」として使われる
   enemySpawnAt: 1500,
   invincibleUntilMs: 2500,
   // 初期位置 (中央エリア) のエリア index。initWithState で現在位置から再計算される
