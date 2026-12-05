@@ -116,6 +116,10 @@ export const FIZZLE_MARGIN = 1.65
 export const ENEMY_ONLY_DANGER_LIMIT = DANGER_THRESHOLD - 0.35
 /** 敵スポーン位置の再抽選回数 (GameScene.spawnEnemy が使う) */
 export const ENEMY_SPAWN_MAX_ATTEMPTS = 8
+/** enemySpawnOk のシミュレーション刻み (ms)。敵の落下は等速直線なので、スポーン時ガードのような細かい刻みは不要 */
+export const ENEMY_SPAWN_CHECK_STEP_MS = 50
+/** enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒) を覆う */
+export const ENEMY_SPAWN_HORIZON_MS = 7000
 
 type SimState = {
   bullets: Bullet[]
@@ -209,10 +213,10 @@ export class SpawnGuard {
   enemySpawnOk(candidateX: number, candidateVy: number, enemies: readonly Enemy[]): boolean {
     const simEnemies = enemies.map(e => ({ x: e.x, y: e.y, vx: e.vx, vy: e.vy }))
     simEnemies.push({ x: candidateX, y: ENEMY_SPAWN_Y, vx: 0, vy: candidateVy })
-    const stepMs = 50
+    const stepMs = ENEMY_SPAWN_CHECK_STEP_MS
     const dt = stepMs / 1000
-    // 候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒)
-    for (let t = 0; t <= 7000; t += stepMs) {
+    // 候補が画面を抜けるまで
+    for (let t = 0; t <= ENEMY_SPAWN_HORIZON_MS; t += stepMs) {
       const scores = computeAreaDanger([], simEnemies)
       if (scores.some(score => score >= ENEMY_ONLY_DANGER_LIMIT)) return false
       for (const e of simEnemies) {
