@@ -196,6 +196,8 @@ private rng: () => number
 private microSampleAt = 0
 /** セーフティネット (spawnGuard.planFizzle) の次回判定時刻 */
 private nextFizzleCheckAt = 0
+/** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x */
+private uiCenterX = NEWS_SUPER_CENTER_X
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -400,6 +402,27 @@ skipRequested: false,
  * 危険度計算・スポーン時ガード・セーフティネット等のゲームルール自体は
  * 迂回しない (injectBullet は本物の spawnEnemyBullet を通す)。
  */
+/** ビューポートカメラの追従対象 (カラスの論理位置 x) */
+cameraFocusX(): number {
+return this.state?.player.x ?? PLAY_AREA_CENTER_X
+}
+
+/**
+ * 縦向きカメラの可視領域を UI 層へ伝える (#25 ポイント9)。
+ * camLeftX = 可視領域の左端 (ワールド座標)。UI 層をその分だけ寄せ、
+ * L 字フレームと上部スーパーがクロップ下でも画面内に残るようにする。
+ * 横向き (従来表示) では null を渡し、UI は従来位置に戻る
+ */
+setViewportCamera(camLeftX: number | null, centerX: number): void {
+this.uiLayer.position.x = camLeftX ?? 0
+if (this.uiCenterX !== centerX) {
+this.uiCenterX = centerX
+// スーパーと字幕のセンタリングを新しい中心で引き直す
+this.newsShown = ''
+this.captionShown = ''
+}
+}
+
 createTestHook(): GameSceneTestHook {
 let steppedFrames = 0
 let rngCalls = 0
@@ -861,7 +884,7 @@ align: 'center',
 },
 })
 this.captionText.anchor.set(0.5, 0.5)
-this.captionText.x = PLAY_AREA_CENTER_X
+this.captionText.x = this.uiCenterX
 this.captionText.y = PLAY_AREA_BOTTOM - 24
 this.uiLayer.addChild(this.captionText)
 
@@ -948,7 +971,7 @@ const applied = rendered ?? this.measureNewsInkOffset(lines[i])
 this.newsAppliedOffsets[i] = applied
 // +0.5 はラスタライズ時の半画素丸めの補償 (実測で補正後の残差が
 // -1.0px に張り付いたため、その分を先回りして足している)
-t.x = NEWS_SUPER_CENTER_X - applied + 0.5
+t.x = this.uiCenterX - applied + 0.5
 t.y = 42 + i * 33
 })
 }
@@ -967,7 +990,7 @@ const rendered = this.measureRenderedInkOffset(t)
 if (rendered === null) return
 if (this.newsAppliedOffsets[i] !== rendered) {
 this.newsAppliedOffsets[i] = rendered
-t.x = NEWS_SUPER_CENTER_X - rendered + 0.5
+t.x = this.uiCenterX - rendered + 0.5
 }
 })
 }
@@ -1093,7 +1116,7 @@ this.captionVisible = true
 this.captionText.text = line.text
 this.captionText.style.fill = line.speaker === 'kaisetsu'? 0xffea00: 0xffffff
 this.captionText.visible = true
-const centerX = PLAY_AREA_CENTER_X
+const centerX = this.uiCenterX
 const bandW = this.captionText.width + 36
 const bandH = 36
 this.captionBand.clear()
