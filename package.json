@@ -15,6 +15,7 @@
     "format": "prettier --write \"src/**/*.ts\" README.md CLAUDE.md \"docs/**/*.md\"",
     "format:check": "prettier --check \"src/**/*.ts\" README.md CLAUDE.md \"docs/**/*.md\"",
     "test": "vitest run",
+    "test:integration": "node tools/integration/run.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },
