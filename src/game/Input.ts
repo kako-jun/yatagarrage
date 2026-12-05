@@ -98,8 +98,16 @@ export class Input {
       y > viewHeight - edgeThreshold
 
     const onDown = (event: FederatedPointerEvent) => {
-      const x = event.global.x
-      const y = event.global.y
+      // event.global はレンダラの画面座標 (canvas の表示ピクセル) であり、
+      // ステージ座標 (800×600 のゲーム座標) ではない。main.ts がステージを
+      // displayW / VIEW_WIDTH 倍にスケールしているため、表示サイズが
+      // 800×600 と異なる環境では global をそのまま使うとタップ位置が
+      // ずれる (スマホ等で別のエリアが選ばれる不具合の原因)。
+      // getLocalPosition で target (GameScene) のローカル座標 = ゲーム
+      // 座標へ変換してから使う。エッジ判定もゲーム座標で行う
+      const local = event.getLocalPosition(target)
+      const x = local.x
+      const y = local.y
       const type = isEdge(x, y) ? 'shoot' : 'move'
       this.emit({ type, x, y })
     }

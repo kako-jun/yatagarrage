@@ -29,18 +29,27 @@ import { GravityField} from '../game/GravityField'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
+import {
+ENEMY_SPAWN_MAX_ATTEMPTS,
+FIZZLE_CHECK_INTERVAL_MS,
+FIZZLE_SHORT_HORIZON_MS,
+SpawnGuard,
+} from '../game/spawnGuard'
 import { TrailLayer} from '../game/Trail'
+import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import {
 Bullet,
 BulletFlags,
 Enemy,
+ENEMY_SPAWN_Y,
 GameState,
 PLAY_AREA_BOTTOM,
 PLAY_AREA_CENTER_X,
 PLAY_AREA_LEFT,
 PLAY_AREA_RIGHT,
 PLAY_AREA_TOP,
+TWO_STAGE_AIM_SPEED,
 VIEW_HEIGHT,
 VIEW_WIDTH,
 } from '../types/GameState'
@@ -53,7 +62,6 @@ const ENEMY_FIRE_INTERVAL_MAX = 1500
 const BULLET_DEFAULT_LIFESPAN_MS = 6000
 const BULLET_DEFAULT_RADIUS = 4
 const ENEMY_RADIUS = 15
-const TWO_STAGE_AIM_SPEED = 250
 
 /** カラスの自動移動速度 (px/s)。エリア間を素早くホップする */
 const CROW_MOVE_SPEED = 560
@@ -131,10 +139,12 @@ onGameOver: ((score: number) => void) | null = null
 private state: GameState | null = null
 private input: Input
 private gravity: GravityField
+private spawnGuard = new SpawnGuard()
 private background = new AerialBackground()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
 private trailLayer = new TrailLayer()
+private fizzleLayer = new FizzleEffectLayer()
 private entityGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
@@ -164,6 +174,8 @@ private rng: () => number
 // 9 エリア仕様の状態 (選択エリア・経路・危険度など) は GameState 側に集約した
 // (notes「スマホ操作の再設計案」)。ここに残るのは表示に結びついた状態だけ
 private microSampleAt = 0
+/** セーフティネット (spawnGuard.planFizzle) の次回判定時刻 */
+private nextFizzleCheckAt = 0
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -182,6 +194,7 @@ this.playLayer.addChild(this.gridGraphics)
 this.playLayer.addChild(this.trailLayer.container)
 this.playLayer.addChild(this.gravity.container)
 this.playLayer.addChild(this.entityGraphics)
+this.playLayer.addChild(this.fizzleLayer.container)
 
 this.buildUI()
 this.addChild(this.uiLayer)
@@ -240,12 +253,17 @@ this.lastReplanCheckMs = state.elapsedMs
 this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
+// セーフティネットの時刻基準も同様に復元された経過時刻から導出して
+// 統一する (0 でも elapsedMs でも、復元直後の初回フレームに長期
+// ネットが走る点は変わらない)
+this.nextFizzleCheckAt = state.elapsedMs
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
 this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
+this.fizzleLayer.clear()
 this.entityGraphics.clear()
 this.updateUI()
 // 開始直後は「何が出現したか」をニュースとして短く出す
@@ -267,6 +285,7 @@ this.updateBullets(deltaMs)
 this.updateEnemies(deltaMs)
 this.updateEnemyBullets(deltaMs)
 this.spawnEnemiesIfNeeded()
+this.updateSafetyNet()
 this.updateDanger()
 this.updateSurvivalScore()
 this.updateTrailsAndDraw()
@@ -397,6 +416,51 @@ player.vy = (player.y - startY) / dt
 player.vx = 0
 player.vy = 0
 }
+}
+
+/**
+ * 安全エリア保証のセーフティネット (spawnGuard.ts の第 2 層)。
+ * スポーン時ガードをすり抜けて「既存弾だけで詰みが確定する」状態が
+ * 迫った場合のみ、最も安全なエリアへ寄与している弾を不発として消す。
+ * 危険度算出の前に実在する弾を減らすので、表示は正直なままになる
+ */
+private updateSafetyNet(): void {
+if (!this.state) return
+const state = this.state
+// 短期ネット: 毎フレーム、数フレーム先だけを見て詰みの完成を防ぐ
+this.applyFizzle(
+this.spawnGuard.planFizzle(
+state.enemyBullets,
+state.enemies,
+state.player,
+state.elapsedMs,
+FIZZLE_SHORT_HORIZON_MS,
+),
+)
+// 長期ネット: 一定間隔で FIZZLE_HORIZON_MS 先まで見る
+if (state.elapsedMs < this.nextFizzleCheckAt) return
+this.nextFizzleCheckAt = state.elapsedMs + FIZZLE_CHECK_INTERVAL_MS
+this.applyFizzle(
+this.spawnGuard.planFizzle(
+state.enemyBullets,
+state.enemies,
+state.player,
+state.elapsedMs,
+),
+)
+}
+
+private applyFizzle(ids: Set<number> | null): void {
+if (!this.state || ids === null || ids.size === 0) return
+const state = this.state
+state.enemyBullets = state.enemyBullets.filter(bullet => {
+if (!ids.has(bullet.id)) return true
+this.trailLayer.remove(bullet.id)
+// 不発フィードバック: 実際に除去された弾にだけ、その位置・色で
+// 小さく短いパフを出す (描画専用。スポーン拒否の候補弾はここを通らない)
+this.fizzleLayer.spawn(bullet.x, bullet.y, bullet.color, bullet.size, bullet.id, state.elapsedMs)
+return false
+})
 }
 
 /**
@@ -893,13 +957,27 @@ this.spawnEnemy()
 
 private spawnEnemy(): void {
 if (!this.state) return
-const x = PLAY_AREA_LEFT + 50 + this.rng() * (PLAY_AREA_RIGHT - PLAY_AREA_LEFT - 100)
+const vy = ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN)
+// 安全エリア保証 (spawnGuard.enemySpawnOk): 敵本体だけの危険度
+// 寄与が重なってエリアが赤くなる位置にはスポーンさせない。
+// 位置を最大 ENEMY_SPAWN_MAX_ATTEMPTS 回まで引き直し、すべて
+// 不可なら今回のスポーン自体を見送る (次回は 1 秒後)
+let x: number | null = null
+for (let attempt = 0; attempt < ENEMY_SPAWN_MAX_ATTEMPTS; attempt++) {
+const candidateX =
+PLAY_AREA_LEFT + 50 + this.rng() * (PLAY_AREA_RIGHT - PLAY_AREA_LEFT - 100)
+if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies)) {
+x = candidateX
+break
+}
+}
+if (x === null) return
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
-y: PLAY_AREA_TOP - 20,
+y: ENEMY_SPAWN_Y,
 vx: 0,
-vy: ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN),
+vy,
 radius: ENEMY_RADIUS,
 alive: true,
 patternId: 1 + Math.floor(this.rng() * PATTERN_COUNT),
@@ -990,6 +1068,20 @@ wavePhase: input.wavePhase,
 if (bullet.flags.twoStage) {
 bullet.data.stageSwitchAt = this.state.elapsedMs + 500
 }
+// 安全エリア保証 (spawnGuard): この弾を出すと先読み期間内に
+// 全 9 エリアが同時に赤くなる (詰み) ならスポーンしない。
+// 敵弾のスポーンは通常・遅延 (scheduleDelay) とも全てここを通る
+if (
+this.spawnGuard.wouldBlanketAllAreas(
+bullet,
+this.state.enemyBullets,
+this.state.enemies,
+this.state.player,
+this.state.elapsedMs,
+)
+) {
+return null
+}
 this.state.enemyBullets.push(bullet)
 return bullet
 }
@@ -1057,6 +1149,7 @@ for (const bullet of state.enemyBullets) {
 this.trailLayer.add(bullet.id, bullet.x, bullet.y, bullet.color, bullet.size)
 }
 this.trailLayer.update()
+this.fizzleLayer.update(state.elapsedMs)
 
 const g = this.entityGraphics
 g.clear()

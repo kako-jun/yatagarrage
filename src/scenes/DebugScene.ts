@@ -254,9 +254,13 @@ export class DebugScene extends Container {
   }
 
   private handlePointer(event: FederatedPointerEvent): void {
-    const y = event.global.y
-    if (y < TOOLBAR_HEIGHT) return
-    this.originPoint = { x: event.global.x, y: event.global.y }
+    // event.global はレンダラの画面座標であり、ステージ座標 (ゲーム座標)
+    // ではない。main.ts がステージをスケールしているため、Input.ts と
+    // 同様に getLocalPosition でこのシーンのローカル座標 = ゲーム座標へ
+    // 変換してから使う。ツールバー判定もゲーム座標で行う
+    const local = event.getLocalPosition(this)
+    if (local.y < TOOLBAR_HEIGHT) return
+    this.originPoint = { x: local.x, y: local.y }
   }
 
   private firePattern(id: number, label: string): void {

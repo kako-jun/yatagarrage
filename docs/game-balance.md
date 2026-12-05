@@ -45,6 +45,28 @@
 | 弾基本速度 | 200 px/s | パターン側で乗数調整可 |
 | `TWO_STAGE_AIM_SPEED` | 250 px/s | 二段階弾 (Pattern #19) が後半でプレイヤー狙いに切替えるときの速度 |
 
+## 安全エリア保証 (詰み防止、`src/game/spawnGuard.ts`)
+
+全 9 エリア同時危険 (詰み) を防ぐための定数。詳細な仕組みは `docs/architecture.md` の「安全エリア保証」を参照。
+
+| 定数 | 値 | 説明 |
+|---|---|---|
+| `SPAWN_GUARD_HORIZON_MS` | 3000 ms | スポーン時ガードの先読み時間幅 |
+| `SPAWN_GUARD_STEP_MS` | 1000/60 ms | 先読みの刻み (60fps の 1 フレーム。弾ビヘイビアの旋回が呼び出し単位のため) |
+| `SPAWN_GUARD_MARGIN` | 1.65 | ガード判定の安全マージン (危険閾値 2.2 から引く。投影 0.55 × 3) |
+| `ENEMY_ONLY_DANGER_LIMIT` | 1.85 | 敵本体だけの危険度寄与の上限 (危険閾値 − 0.35)。上限 1.85 は単独の敵の最大寄与 1.7 より大きいため、単独の敵だけではこの上限に達せず常に対象位置へスポーンできる (弾かれるのは 2 体以上の寄与が重なる場合のみ) |
+| `ENEMY_SPAWN_MAX_ATTEMPTS` | 8 回 | 敵スポーン位置の引き直し回数 |
+| `ENEMY_SPAWN_CHECK_STEP_MS` | 50 ms | `enemySpawnOk` のシミュレーション刻み。敵の落下は等速直線なので細かい刻みは不要 |
+| `ENEMY_SPAWN_HORIZON_MS` | 7000 ms | `enemySpawnOk` の先読み上限。候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒) を覆う |
+| `FIZZLE_HORIZON_MS` | 1200 ms | セーフティネット (長期) の先読み時間幅 |
+| `FIZZLE_CHECK_INTERVAL_MS` | 50 ms | セーフティネット (長期) の判定間隔 |
+| `FIZZLE_SHORT_HORIZON_MS` | 50 ms | セーフティネット (短期) の先読み時間幅。こちらは毎フレーム実行し、閾値ちょうどで 1 フレームだけ発生する詰みを完成直前に防ぐ |
+| `FIZZLE_MARGIN` | 1.65 | セーフティネットの発動マージン (投影 0.55 × 3) |
+| `FIZZLE_MAX_ROUNDS` | 4 回 | セーフティネットの除去→再先読みの反復上限 |
+| `FIZZLE_LIFETIME_MS` | 300 ms | 不発フィードバックの寿命 (描画専用、`src/game/fizzleEffect.ts`) |
+| `FIZZLE_MAX_ACTIVE` | 24 個 | 不発フィードバックの同時表示上限。超過分は描画のみ落とす (描画専用) |
+| `FIZZLE_SPARK_COUNT` | 5 個 | 不発フィードバック 1 件あたりの火花の微粒子の数 (描画専用) |
+
 ## 開始直後の安全マージン
 
 ```
