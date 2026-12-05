@@ -1,6 +1,6 @@
 import { areaCenter, areaRect } from './areas'
 import { clamp } from './collision'
-import { trajectoryClearance, type DangerSource } from './danger'
+import { isDangerous, trajectoryClearance, type DangerSource } from './danger'
 import type { Vec2 } from '../types/GameState'
 
 /**
@@ -396,6 +396,60 @@ export function evaluateLongMoveBonus(
 ): number {
   if (!originDangerous) return 0
   return areaChebyshevDistance(fromArea, toArea) >= LONG_MOVE_MIN_CHEBYSHEV ? LONG_MOVE_BONUS : 0
+}
+
+/**
+ * 長距離移動ボーナスの保留状態 (純粋データ)。選択時に beginPendingLongMove
+ * で作り、到達時に evaluateLongMoveArrival で評価して破棄する。
+ * GameScene はこの値の保持とライフサイクルだけを担う。
+ */
+export type PendingLongMove = {
+  /** 出発エリア: 移動開始時点でプレイヤーが滞在していたエリア */
+  fromArea: number
+  /** 目的地エリア */
+  toArea: number
+  /** 出発エリアが移動開始時点で赤 (危険) だったか */
+  originDangerous: boolean
+}
+
+/**
+ * エリア選択時に保留状態を作る (純粋関数)。
+ *
+ * 起点 (fromArea / originDangerous) の決め方:
+ * - 移動中でない (inTransit = false) 場合: 現在の物理エリアが起点。
+ *   そのエリアの危険度は dangerScores から引く。
+ * - 移動中の再選択 (inTransit = true で current が残っている) 場合:
+ *   起点は current のものを引き継ぐ。物理位置から取り直すと、通過中の
+ *   セルが起点になり「滞在していた出発エリアが赤」という意味が崩れ、
+ *   実態のないボーナスが付きうるため。再選択で変わるのは目的地だけ。
+ * - 移動中でも current が無い (復元直後等) 場合は物理エリアにフォール
+ *   バックする。
+ */
+export function beginPendingLongMove(
+  current: PendingLongMove | null,
+  inTransit: boolean,
+  physicalArea: number,
+  toArea: number,
+  dangerScores: readonly number[],
+): PendingLongMove {
+  if (inTransit && current !== null) {
+    return { fromArea: current.fromArea, toArea, originDangerous: current.originDangerous }
+  }
+  return {
+    fromArea: physicalArea,
+    toArea,
+    originDangerous: isDangerous(dangerScores[physicalArea] ?? 0),
+  }
+}
+
+/**
+ * 到達時の評価 (純粋関数)。経路が尽きた時点でプレイヤーが目的地エリアに
+ * 居れば evaluateLongMoveBonus の値を、居なければ 0 を返す。
+ * 保留状態の破棄そのものは呼び出し側の責務 (評価したら必ず破棄する)。
+ */
+export function evaluateLongMoveArrival(pending: PendingLongMove, arrivedArea: number): number {
+  if (arrivedArea !== pending.toArea) return 0
+  return evaluateLongMoveBonus(pending.fromArea, pending.toArea, pending.originDangerous)
 }
 
 /**
