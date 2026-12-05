@@ -112,6 +112,8 @@ elapsedMs |  事象
 
 弾に対する加速度 = `(strength / distSq) * dt`。距離が近いほど強く曲がる。距離 < 8px は除外 (発散防止)。
 
+縦向きレイアウト (#28) では、公転半径をプレイエリア幅の比率 (416 / 740 ≒ 0.562、`layout.gravityOrbitRadiusScale`) でスケールする (角度・速度・strength は不変)。既定の最大半径 240px (beta) は縦向き中心 x=225 に対して源がプレイエリア外へ出てしまうためで、スケール後は実効半径が alpha 約 96px / beta 約 135px / gamma 約 67px になり、全源が常時プレイエリア内に収まる。横向きでは比率が 1 で上表の値と完全一致する。レイアウト切替時の適用は `GravityField.setCenterAndOrbitScale` が担い、spawnGuard の先読みも同じスケールでシミュレーションする。
+
 ## 描画レイアウト
 
 以下は横向きレイアウトの値。縦向き (#28) は論理ビュー 450×800・左帯 34px・下帯 53px・プレイエリア {left: 34, top: 0, right: 450, bottom: 747} で、詳細は `docs/architecture.md` の「縦向きレイアウト」参照。

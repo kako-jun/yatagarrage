@@ -49,6 +49,7 @@ HIT_CINEMATIC_DURATION_MS,
 import { playHitSound } from '../game/hitSound'
 import {
 getActiveLayout,
+gravityOrbitRadiusScale,
 layoutViewWindow,
 setActiveLayout,
 type Layout,
@@ -230,8 +231,13 @@ this.rng = rng
 this.input = new Input()
 // 重力源のたま（オーブ）はデバッグ／弾幕実験モード専用の表示。
 // 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
-// 公転中心はアクティブなレイアウトのビュー中心 (spawnGuard の先読みと一致させる)
-this.gravity = new GravityField({ showMarkers: false, center: this.layout.viewCenter })
+// 公転中心はアクティブなレイアウトのビュー中心、公転半径スケールは
+// プレイエリア幅の比率 (spawnGuard の先読みと一致させる。#28 Q1)
+this.gravity = new GravityField({
+showMarkers: false,
+center: this.layout.viewCenter,
+radiusScale: gravityOrbitRadiusScale(this.layout),
+})
 
 this.addChild(this.worldLayer)
 this.worldLayer.addChild(this.background.container)
@@ -479,7 +485,9 @@ this.input.setViewSize(layout.viewWidth, layout.viewHeight)
 this.uiCenterX = layout.playAreaCenterX
 this.uiVisibleRightX = layout.viewWidth
 this.background.setLayout(layout)
-this.gravity.setCenter(layout.viewCenter)
+// 重力は中心と公転半径スケールを一緒に移す (#28 Q1): 縦向きでも
+// 全源がプレイエリア内に収まるよう半径を幅比率でスケールする
+this.gravity.setCenterAndOrbitScale(layout.viewCenter, gravityOrbitRadiusScale(layout))
 this.buildUI()
 // スーパーと字幕は新しい中心で引き直す (次フレームの更新で再描画される)
 this.newsShown = ''

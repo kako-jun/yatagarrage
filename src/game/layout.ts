@@ -238,3 +238,20 @@ export function layoutViewWindow(layout: Layout): { center: Vec2; size: Vec2 } {
     size: { x: layout.viewWidth, y: layout.viewHeight },
   }
 }
+
+/**
+ * 重力源の公転半径のレイアウト間スケール (純粋関数、#28 Q1)。
+ *
+ * 既定の公転半径 (最大は beta の 240px) は横向き前提で、縦向き中心
+ * (x=225) の周りでは源がビュー (幅 450)・プレイエリア (34〜450) の
+ * 外へ周期的に出てしまう。そこで半径をプレイエリア幅の比率で
+ * スケールし、縦向きでも全源が常時プレイエリア内に収まるようにする。
+ * 横向きでは比率がちょうど 1 になり、従来の数値は完全不変。
+ * 縦向きでは 416 / 740 ≒ 0.562 で、beta の実効半径は約 135px になり、
+ * 中心 225 ± 135 = 90〜360 がプレイエリア (34〜450) に収まる。
+ * 角度には触れない (GravityField.setCenterAndOrbitScale が担う)。
+ */
+export function gravityOrbitRadiusScale(layout: Layout): number {
+  const landscapeWidth = LANDSCAPE_LAYOUT.playArea.right - LANDSCAPE_LAYOUT.playArea.left
+  return (layout.playArea.right - layout.playArea.left) / landscapeWidth
+}

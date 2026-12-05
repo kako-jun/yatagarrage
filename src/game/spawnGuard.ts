@@ -3,7 +3,7 @@ import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
 import { applyBulletBehaviors } from './bulletBehaviors'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
 import { GravityField } from './GravityField'
-import { getActiveLayout, type Layout } from './layout'
+import { getActiveLayout, gravityOrbitRadiusScale, type Layout } from './layout'
 
 /**
  * 安全エリア保証 (kako 指示, Issue #16): 少なくとも 1 エリアは常に
@@ -130,9 +130,13 @@ function createSimulation(
   nowMs: number,
   layout: Layout,
 ): SimState {
-  // 重力源の公転中心は GameScene 側の GravityField と一致させる
-  // (引数で受け取ったレイアウトのビュー中心。#28)
-  const gravity = new GravityField({ showMarkers: false, center: layout.viewCenter })
+  // 重力源の公転中心・半径スケールは GameScene 側の GravityField と
+  // 一致させる (引数で受け取ったレイアウトから導く。#28 / Q1)
+  const gravity = new GravityField({
+    showMarkers: false,
+    center: layout.viewCenter,
+    radiusScale: gravityOrbitRadiusScale(layout),
+  })
   if (nowMs > 0) gravity.update(nowMs)
   return {
     bullets: bullets.map(b => ({ ...b, data: { ...b.data } })),

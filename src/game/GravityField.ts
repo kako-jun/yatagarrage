@@ -51,6 +51,12 @@ const defaultConfigs = (): GravitySourceConfig[] => [
 
 export type GravityFieldOptions = {
   center?: { x: number; y: number }
+  /**
+   * 公転半径のスケール (絶対値、横向き = 1)。レイアウト切替時に
+   * プレイエリア幅の比率 (layout.gravityOrbitRadiusScale) を渡し、
+   * 縦向きでも全源がプレイエリア内に収まるようにする (#28 Q1)
+   */
+  radiusScale?: number
   configs?: GravitySourceConfig[]
   /**
    * Whether the gravity-source orbs (markers) are drawn.
@@ -69,12 +75,14 @@ export class GravityField {
   private elapsed = 0
   private centerX: number
   private centerY: number
+  private radiusScale: number
   private readonly showMarkers: boolean
 
   constructor(options: GravityFieldOptions = {}) {
     const configs = options.configs ?? defaultConfigs()
     this.centerX = options.center?.x ?? VIEW_WIDTH / 2
     this.centerY = options.center?.y ?? VIEW_HEIGHT / 2
+    this.radiusScale = options.radiusScale ?? 1
     this.showMarkers = options.showMarkers ?? true
     for (const config of configs) {
       const marker = new Graphics()
@@ -94,21 +102,46 @@ export class GravityField {
     }
   }
 
+  /** 源の実効公転半径 (設定半径 × 現在のスケール) */
+  private orbitRadius(source: GravitySourceState): number {
+    return source.config.radius * this.radiusScale
+  }
+
+  /** 全源を現在の中心・角度・実効半径で即座に配置し直す */
+  private placeSources(): void {
+    for (const source of this.sources) {
+      source.x = this.centerX + Math.cos(source.angle) * this.orbitRadius(source)
+      source.y = this.centerY + Math.sin(source.angle) * this.orbitRadius(source)
+      source.marker.x = source.x
+      source.marker.y = source.y
+    }
+  }
+
   /**
    * 公転中心を移す (#28 のレイアウト切替用)。各源の角度・経過時間は
    * 保ったまま、位置だけを新しい中心の周りへ即座に引き直す。
+   * 公転半径 (実効値 = 設定半径 × 現在のスケール) も保持する。
    * spawnGuard の先読みは中心をアクティブなレイアウトから作るため、
    * 切替時にこちらも同じ中心へ合わせないと予測と実軌道がずれる
    */
   setCenter(center: { x: number; y: number }): void {
     this.centerX = center.x
     this.centerY = center.y
-    for (const source of this.sources) {
-      source.x = this.centerX + Math.cos(source.angle) * source.config.radius
-      source.y = this.centerY + Math.sin(source.angle) * source.config.radius
-      source.marker.x = source.x
-      source.marker.y = source.y
-    }
+    this.placeSources()
+  }
+
+  /**
+   * 公転中心と公転半径スケールを一緒に移す (#28 Q1 のレイアウト切替用)。
+   * setCenter と違い半径は保持しない: スケールをプレイエリア幅の比率
+   * (layout.gravityOrbitRadiusScale) へ差し替え、縦向きでも全源が
+   * プレイエリア内に収まるようにする。角度・経過時間は setCenter と
+   * 同じく保持する。スケールは累積ではなく絶対値で指定するため、
+   * 同じレイアウトへの再適用は冪等で、横向き (スケール 1) へ戻すと
+   * 既定の半径に完全に戻る
+   */
+  setCenterAndOrbitScale(center: { x: number; y: number }, radiusScale: number): void {
+    this.radiusScale = radiusScale
+    this.setCenter(center)
   }
 
   setEnabled(value: boolean): void {
@@ -125,8 +158,8 @@ export class GravityField {
     const dt = deltaMs / 1000
     for (const source of this.sources) {
       source.angle += source.config.speed * dt
-      source.x = this.centerX + Math.cos(source.angle) * source.config.radius
-      source.y = this.centerY + Math.sin(source.angle) * source.config.radius
+      source.x = this.centerX + Math.cos(source.angle) * this.orbitRadius(source)
+      source.y = this.centerY + Math.sin(source.angle) * this.orbitRadius(source)
       source.marker.x = source.x
       source.marker.y = source.y
       const pulse = 1 + Math.sin(this.elapsed * 0.005 + source.angle) * 0.15
