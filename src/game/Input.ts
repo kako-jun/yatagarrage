@@ -23,6 +23,18 @@ export class Input {
 
   private readonly onActionCallbacks: ((action: PointerAction) => void)[] = []
   private removeKeyboardListeners: (() => void) | null = null
+  // エッジ判定に使うビューの寸法。attachPointer で初期化し、レイアウト
+  // 切替時は setViewSize で更新する (#28)。isEdge はクロージャに寸法を
+  // 捕捉せずこのフィールドを参照するため、切替後も判定が追随する
+  private viewWidth = 0
+  private viewHeight = 0
+  private edgeThreshold = 100
+
+  /** エッジ判定に使うビューの寸法を差し替える (レイアウト切替用、#28) */
+  setViewSize(viewWidth: number, viewHeight: number): void {
+    this.viewWidth = viewWidth
+    this.viewHeight = viewHeight
+  }
 
   attachKeyboard(): void {
     if (this.removeKeyboardListeners) return
@@ -90,12 +102,17 @@ export class Input {
   attachPointer(target: Container, viewWidth: number, viewHeight: number, edgeThreshold = 100): void {
     target.eventMode = 'static'
     target.hitArea = { contains: () => true }
+    this.setViewSize(viewWidth, viewHeight)
+    this.edgeThreshold = edgeThreshold
 
+    // 寸法はフィールド経由で読む: レイアウト切替で setViewSize されれば
+    // 次のタップから新しい寸法で判定する。attachPointer の再呼び出し
+    // (pointerdown リスナーの重複登録) はしない
     const isEdge = (x: number, y: number) =>
-      x < edgeThreshold ||
-      x > viewWidth - edgeThreshold ||
-      y < edgeThreshold ||
-      y > viewHeight - edgeThreshold
+      x < this.edgeThreshold ||
+      x > this.viewWidth - this.edgeThreshold ||
+      y < this.edgeThreshold ||
+      y > this.viewHeight - this.edgeThreshold
 
     const onDown = (event: FederatedPointerEvent) => {
       // event.global はレンダラの画面座標 (canvas の表示ピクセル) であり、

@@ -43,6 +43,22 @@ export type IntegrationSnapshot = {
   fizzleSeeds: number[]
   /** stepFrames で手動駆動した累計フレーム数 */
   steppedFrames: number
+  /** GameScene が現在使っているレイアウト id ('landscape' / 'portrait') (#28) */
+  layoutId: string
+  /** プレイヤーの論理座標 (state が無い場合は null) (#28) */
+  playerX: number | null
+  playerY: number | null
+  /** 選択エリアへの移動経路のウェイポイント数 (0 = 静止中) (#28) */
+  pathLength: number
+  /** 経路の最終ウェイポイント = 目的地 (経路が空なら null) (#28) */
+  pathDestination: { x: number; y: number } | null
+  score: number
+  /** 被弾シネマティックのズーム焦点 (シネマティック中でなければ null) (#28 N2) */
+  hitCinematicFocus: { x: number; y: number } | null
+  /** 被弾ダートの開始位置アンカー (ダート中でなければ null) (#28 N2) */
+  hitDartAnchor: { x: number; y: number } | null
+  /** 被弾ダート計画の目標 (ダート中でなければ null) (#28 N2) */
+  hitDartTarget: { x: number; y: number } | null
 }
 
 /** GameScene 側のフック (シーン内部の観測とシナリオ駆動) */
@@ -83,6 +99,12 @@ export type GameSceneTestHook = {
   setRngSequence: (values: readonly number[]) => void
   /** フック生成以降の rng 消費累計 (setRngSequence 前の本物 rng も数える) */
   rngCallCount: () => number
+  /**
+   * 本物の selectArea を呼ぶ (エリア選択 → 経路計画まで本物を通す)。
+   * レイアウト切替中に移動中だった場合の経路再計画 (TC-L-32) の
+   * シナリオ構築用 (#28)
+   */
+  selectAreaByIndex: (index: number) => void
 }
 
 /** window に生える統合テスト用フック全体 (main.ts が組み立てる) */
@@ -94,6 +116,14 @@ export type IntegrationTestHook = GameSceneTestHook & {
   /** 実 ticker を止める。以後の進行は stepFrames で決定的に進める */
   pauseTicker: () => void
   resumeTicker: () => void
+  /**
+   * レイアウト切替を駆動する (#28 の TC-L-32〜34 用)。
+   * main.ts 側で組み立てる: 本番の applyLayout と同じ順序で
+   * アクティブレイアウトの差し替え + 各シーンの setLayout を呼ぶが、
+   * applied 状態 (appliedLayout / appliedAvailW/H) は更新しないため
+   * 本番と完全には等価ではない (ticker 再開で refreshLayout が戻す)
+   */
+  setLayoutById: (id: 'landscape' | 'portrait') => void
 }
 
 declare global {

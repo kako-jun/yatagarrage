@@ -1,5 +1,5 @@
-import { PLAY_AREA_BOTTOM, PLAY_AREA_LEFT, PLAY_AREA_RIGHT, PLAY_AREA_TOP } from '../types/GameState'
 import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
+import { getActiveLayout, type Layout } from './layout'
 
 /**
  * FF14 風 AoE 予告のための危険度算出。
@@ -25,39 +25,50 @@ export const RED_GRACE_MS = 1000
 const PROJECTION_TIMES_S = [0.35, 0.7, 1.0] as const
 const PROXIMITY_PX = 46
 
-function distanceToRect(x: number, y: number, index: number): number {
-  const rect = areaRect(index)
+function distanceToRect(x: number, y: number, index: number, layout: Layout): number {
+  const rect = areaRect(index, layout)
   const dx = Math.max(rect.x - x, 0, x - (rect.x + rect.width))
   const dy = Math.max(rect.y - y, 0, y - (rect.y + rect.height))
   return Math.hypot(dx, dy)
 }
 
-function addSource(scores: number[], src: DangerSource, insideW: number, projW: number): void {
-  if (src.x < PLAY_AREA_LEFT - 80 || src.x > PLAY_AREA_RIGHT + 80) return
-  if (src.y < PLAY_AREA_TOP - 80 || src.y > PLAY_AREA_BOTTOM + 80) return
-  const home = areaFromPoint(src.x, src.y)
+function addSource(
+  scores: number[],
+  src: DangerSource,
+  insideW: number,
+  projW: number,
+  layout: Layout,
+): void {
+  const area = layout.playArea
+  if (src.x < area.left - 80 || src.x > area.right + 80) return
+  if (src.y < area.top - 80 || src.y > area.bottom + 80) return
+  const home = areaFromPoint(src.x, src.y, layout)
   scores[home] += insideW
   for (const t of PROJECTION_TIMES_S) {
     const px = src.x + src.vx * t
     const py = src.y + src.vy * t
-    if (px < PLAY_AREA_LEFT || px > PLAY_AREA_RIGHT || py < PLAY_AREA_TOP || py > PLAY_AREA_BOTTOM) {
+    if (px < area.left || px > area.right || py < area.top || py > area.bottom) {
       continue
     }
-    scores[areaFromPoint(px, py)] += projW
+    scores[areaFromPoint(px, py, layout)] += projW
   }
   // 隣接エリアへの接近 (境界付近の弾は両側に弱く効く)
   for (let i = 0; i < AREA_COUNT; i++) {
     if (i === home) continue
-    if (distanceToRect(src.x, src.y, i) <= PROXIMITY_PX) {
+    if (distanceToRect(src.x, src.y, i, layout) <= PROXIMITY_PX) {
       scores[i] += 0.35
     }
   }
 }
 
-export function computeAreaDanger(bullets: DangerSource[], enemies: DangerSource[]): number[] {
+export function computeAreaDanger(
+  bullets: DangerSource[],
+  enemies: DangerSource[],
+  layout: Layout = getActiveLayout(),
+): number[] {
   const scores = new Array<number>(AREA_COUNT).fill(0)
-  for (const bullet of bullets) addSource(scores, bullet, 1.0, 0.55)
-  for (const enemy of enemies) addSource(scores, enemy, 0.8, 0.3)
+  for (const bullet of bullets) addSource(scores, bullet, 1.0, 0.55, layout)
+  for (const enemy of enemies) addSource(scores, enemy, 0.8, 0.3, layout)
   return scores
 }
 

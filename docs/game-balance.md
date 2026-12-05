@@ -27,7 +27,6 @@
 | `HIT_CINEMATIC_ZOOM_MAX` | 2.6 倍 | シネマティックのズーム最大倍率 (ease-out 四次) |
 | `HIT_CINEMATIC_SKIP_MIN_MS` | 1000 ms | シネマティックのスキップが可能になる最小経過 (実時間)。過ぎれば任意入力で即ゲームオーバー画面へ |
 | `HIT_SOUND_DURATION_MS` | 450 ms | WebAudio 合成の被弾音の長さ (`src/game/hitSound.ts`、アセットなし) |
-| `CAMERA_PAN_TAU_MS` | 180 ms | 縦向きカメラパンの追従時定数 (`src/game/viewportCamera.ts`) |
 | `LONG_MOVE_BONUS` | +30 | 長距離移動ボーナス (`src/game/areaControl.ts`)。下記スコア参照 |
 | `LONG_MOVE_MIN_CHEBYSHEV` | 2 マス | 長距離移動の距離定義 (チェビシェフ距離) |
 
@@ -73,7 +72,7 @@
 | `ENEMY_ONLY_DANGER_LIMIT` | 1.85 | 敵本体だけの危険度寄与の上限 (危険閾値 − 0.35)。上限 1.85 は単独の敵の最大寄与 1.7 より大きいため、単独の敵だけではこの上限に達せず常に対象位置へスポーンできる (弾かれるのは 2 体以上の寄与が重なる場合のみ) |
 | `ENEMY_SPAWN_MAX_ATTEMPTS` | 8 回 | 敵スポーン位置の引き直し回数 |
 | `ENEMY_SPAWN_CHECK_STEP_MS` | 50 ms | `enemySpawnOk` のシミュレーション刻み。敵の落下は等速直線なので細かい刻みは不要 |
-| `ENEMY_SPAWN_HORIZON_MS` | 7000 ms | `enemySpawnOk` の先読み上限。候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒) を覆う |
+| `ENEMY_SPAWN_HORIZON_MS` | 8200 ms | `enemySpawnOk` の先読み上限。候補が画面を抜けるまでを覆う: 横向きでは最大で (560+50)/100 ≈ 6.1 秒、縦向き (#28、プレイエリア下端 747) では (747+50)/100 ≈ 8.0 秒。横向きでは全敵が 6.1 秒までに抜けてループが早期終了するため、上限を伸ばしても横向きの判定結果は変わらない |
 | `FIZZLE_HORIZON_MS` | 1200 ms | セーフティネット (長期) の先読み時間幅 |
 | `FIZZLE_CHECK_INTERVAL_MS` | 50 ms | セーフティネット (長期) の判定間隔 |
 | `FIZZLE_SHORT_HORIZON_MS` | 50 ms | セーフティネット (短期) の先読み時間幅。こちらは毎フレーム実行し、閾値ちょうどで 1 フレームだけ発生する詰みを完成直前に防ぐ |
@@ -113,7 +112,11 @@ elapsedMs |  事象
 
 弾に対する加速度 = `(strength / distSq) * dt`。距離が近いほど強く曲がる。距離 < 8px は除外 (発散防止)。
 
+縦向きレイアウト (#28) では、公転半径をプレイエリア幅の比率 (416 / 740 ≒ 0.562、`layout.gravityOrbitRadiusScale`) でスケールする (角度・速度・strength は不変)。既定の最大半径 240px (beta) は縦向き中心 x=225 に対して源がプレイエリア外へ出てしまうためで、スケール後は実効半径が alpha 約 96px / beta 約 135px / gamma 約 67px になり、全源が常時プレイエリア内に収まる。横向きでは比率が 1 で上表の値と完全一致する。レイアウト切替時の適用は `GravityField.setCenterAndOrbitScale` が担い、spawnGuard の先読みも同じスケールでシミュレーションする。
+
 ## 描画レイアウト
+
+以下は横向きレイアウトの値。縦向き (#28) は論理ビュー 450×800・左帯 34px・下帯 53px・プレイエリア {left: 34, top: 0, right: 450, bottom: 747} で、詳細は `docs/architecture.md` の「縦向きレイアウト」参照。
 
 | 領域 | 値 |
 |---|---|

@@ -1,6 +1,7 @@
-import { areaRect } from './areas'
+import { areaRect, remapPointAcrossLayouts } from './areas'
 import { clamp } from './collision'
 import { RED_GRACE_MS, type DangerSource } from './danger'
+import type { Layout } from './layout'
 import { VIEW_HEIGHT, VIEW_WIDTH, type Vec2 } from '../types/GameState'
 
 /**
@@ -159,6 +160,49 @@ export function hitDartPosition(start: Vec2, target: Vec2, startMs: number, dead
   }
 }
 
+/**
+ * レイアウト切替 (#28 レビュー M1) の際に、進行中の被弾演出が保持する
+ * 座標スナップショットを新レイアウトへ移す純粋関数。
+ *
+ * GameScene はダートの開始位置アンカー (hitDartAnchor)・計画の目標
+ * (hitDartPlan.target)・シネマティックのズーム焦点 (hitCinematic.focus)
+ * を旧レイアウトの座標のまま保持している。切替時にプレイヤーだけを
+ * 再配置してこれらを移さないと:
+ * - ダート中 (締切前 350ms) は旧 anchor→旧 target の補間が再配置済みの
+ *   プレイヤー位置を上書きし、「瞬間移動・位置の不連続は一切ない」
+ *   不変条件の例外になる
+ * - シネマティック中 (約 5 秒) は旧 focus のまま新レイアウトの窓で
+ *   hitCinematicCamera を計算し、ズーム先にカラスが居ない絵になりうる
+ * ため、3 点とも remapPointAcrossLayouts (所在エリアとセル内相対位置を
+ * 保つ再配置) で移す。計画の mode / bulletId / 開始・締切時刻は
+ * ゲーム内時間の話でありレイアウトに依らないため保持する。
+ * 入力は変更せず、null は null のまま返す。
+ */
+export type HitPresentationAnchors = {
+  /** ダートの開始位置アンカー。ダート中でなければ null */
+  dartAnchor: Vec2 | null
+  /** ダート計画。ダート中でなければ null */
+  dartPlan: HitDartPlan | null
+  /** シネマティックのズーム焦点。シネマティック中でなければ null */
+  cinematicFocus: Vec2 | null
+}
+
+export function remapHitPresentationAcrossLayouts(
+  anchors: HitPresentationAnchors,
+  from: Layout,
+  to: Layout,
+): HitPresentationAnchors {
+  const remap = (point: Vec2): Vec2 => remapPointAcrossLayouts(point, from, to)
+  return {
+    dartAnchor: anchors.dartAnchor === null ? null : remap(anchors.dartAnchor),
+    dartPlan:
+      anchors.dartPlan === null
+        ? null
+        : { ...anchors.dartPlan, target: remap(anchors.dartPlan.target) },
+    cinematicFocus: anchors.cinematicFocus === null ? null : remap(anchors.cinematicFocus),
+  }
+}
+
 // ------------------------------------------------------------------
 // 被弾シネマティック (#25 ポイント6拡張): 判定後の演出専用の純粋関数群。
 // 判定の意味論・タイミングには一切関与しない (全部、playerHit が立った後)。
@@ -196,22 +240,24 @@ export type HitCinematicCamera = {
  * シネマティックのカメラ変換 (純粋関数)。
  * focus (接触点) が可視窓の中心 (viewCenter) へ来るようワールドレイヤーを
  * 拡大・平行移動する。viewCenter / viewSize は「実際に見えている窓」を
- * ワールドレイヤーの親座標で表したもので、横向きでは画面全体
- * (中心 (400, 300)・大きさ 800×600)、縦向きではビューポートカメラの
- * 横クロップで見えている矩形 (viewportCamera.cinematicViewFromViewport
- * が導出する) を渡す。position は「拡大したワールド (全体は
- * VIEW_WIDTH × VIEW_HEIGHT) が可視窓をはみ出して空白を見せない」範囲に
+ * ワールドレイヤーの親座標で表したもので、#28 以降は両向きとも
+ * アクティブなレイアウト全体 (layout.layoutViewWindow が導出する:
+ * 横向きでは中心 (400, 300)・大きさ 800×600、縦向きでは中心
+ * (225, 400)・大きさ 450×800) を渡す。position は「拡大したワールド
+ * (全体は worldSize) が可視窓をはみ出して空白を見せない」範囲に
  * クランプする (端の接触では focus が中心からずれるが、カラスが
  * 可視窓の外へ出ることはない)。
  *
- * 前提: 呼び出し側は viewSize ≤ VIEW×zoom を満たす窓を渡すこと
- * (成分ごとに viewSize.x ≤ VIEW_WIDTH × zoom かつ
- * viewSize.y ≤ VIEW_HEIGHT × zoom)。満たさないとクランプ区間が
- * 逆転するが、現行の呼び出し経路では常に成立する (横向きでは窓 =
- * 画面全体、縦向きでは可視幅 ≤ VIEW_WIDTH・高さ = VIEW_HEIGHT で、
- * zoom ≥ 1 のため)。
+ * worldSize は拡大対象のワールド全体の大きさで、アクティブな
+ * レイアウトのビュー寸法を渡す (省略時は横向きの 800×600 = 従来値)。
  *
- * 横向き (窓 = 画面全体) では従来のクランプ範囲
+ * 前提: 呼び出し側は viewSize ≤ worldSize×zoom を満たす窓を渡すこと
+ * (成分ごとに viewSize.x ≤ worldSize.x × zoom かつ
+ * viewSize.y ≤ worldSize.y × zoom)。満たさないとクランプ区間が
+ * 逆転するが、現行の呼び出し経路では窓 = ワールド全体で zoom ≥ 1 の
+ * ため常に成立する。
+ *
+ * 横向き (窓 = 画面全体・worldSize 省略) では従来のクランプ範囲
  * [viewSize * (1 - zoom), 0] と数値的に完全一致する。
  */
 export function hitCinematicCamera(
@@ -219,18 +265,19 @@ export function hitCinematicCamera(
   progress: number,
   viewCenter: Vec2,
   viewSize: Vec2,
+  worldSize: Vec2 = { x: VIEW_WIDTH, y: VIEW_HEIGHT },
 ): HitCinematicCamera {
   const zoom = hitCinematicZoom(progress)
   const rawX = viewCenter.x - focus.x * zoom
   const rawY = viewCenter.y - focus.y * zoom
   // 可視窓の左端・上端 (親座標)。拡大したワールド全体がこの窓を覆い
-  // 続ける条件は x ∈ [left + viewSize.x - VIEW_WIDTH * zoom, left]
+  // 続ける条件は x ∈ [left + viewSize.x - worldSize.x * zoom, left]
   const viewLeft = viewCenter.x - viewSize.x / 2
   const viewTop = viewCenter.y - viewSize.y / 2
   return {
     zoom,
-    x: clamp(rawX, viewLeft + viewSize.x - VIEW_WIDTH * zoom, viewLeft),
-    y: clamp(rawY, viewTop + viewSize.y - VIEW_HEIGHT * zoom, viewTop),
+    x: clamp(rawX, viewLeft + viewSize.x - worldSize.x * zoom, viewLeft),
+    y: clamp(rawY, viewTop + viewSize.y - worldSize.y * zoom, viewTop),
   }
 }
 

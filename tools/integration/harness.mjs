@@ -330,6 +330,20 @@ export class GameDriver {
     return this.page.evaluate(`window.__yatagarrageTest.spawnEnemyNow()`)
   }
 
+  /** レイアウト切替を駆動する (#28 の TC-L-32〜34 用) */
+  async setLayout(id) {
+    await this.page.evaluate(
+      `window.__yatagarrageTest.setLayoutById(${JSON.stringify(id)}); true`,
+    )
+  }
+
+  /** 本物の selectArea でエリアを選択する (#28 の TC-L-32 用) */
+  async selectArea(index) {
+    await this.page.evaluate(
+      `window.__yatagarrageTest.selectAreaByIndex(${JSON.stringify(index)}); true`,
+    )
+  }
+
   async setRngSequence(values) {
     await this.page.evaluate(
       `window.__yatagarrageTest.setRngSequence(${JSON.stringify(values)}); true`,

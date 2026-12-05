@@ -5,9 +5,12 @@ import {
 AREA_COUNT,
 areaCenter,
 areaFromPoint,
+areaHeight,
 areaIndexFromKeyCode,
 areaNumber,
 areaRect,
+areaWidth,
+remapPointAcrossLayouts,
 } from '../game/areas'
 import {
 beginPendingLongMove,
@@ -33,6 +36,7 @@ import { GravityField} from '../game/GravityField'
 import {
 hitDartPosition,
 planHitDart,
+remapHitPresentationAcrossLayouts,
 type HitDartPlan,
 advanceHitCinematic,
 cinematicGameDeltaMs,
@@ -43,7 +47,13 @@ survivalScoreAccrues,
 HIT_CINEMATIC_DURATION_MS,
 } from '../game/hitPresentation'
 import { playHitSound } from '../game/hitSound'
-import { cinematicViewFromViewport } from '../game/viewportCamera'
+import {
+getActiveLayout,
+gravityOrbitRadiusScale,
+layoutViewWindow,
+setActiveLayout,
+type Layout,
+} from '../game/layout'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
@@ -51,6 +61,7 @@ import { captionBandRect } from '../game/newsCaption'
 import {
 ENEMY_SPAWN_MAX_ATTEMPTS,
 FIZZLE_CHECK_INTERVAL_MS,
+FIZZLE_HORIZON_MS,
 FIZZLE_SHORT_HORIZON_MS,
 SpawnGuard,
 } from '../game/spawnGuard'
@@ -63,14 +74,7 @@ Bullet,
 Enemy,
 ENEMY_SPAWN_Y,
 GameState,
-PLAY_AREA_BOTTOM,
-PLAY_AREA_CENTER_X,
-PLAY_AREA_LEFT,
-PLAY_AREA_RIGHT,
-PLAY_AREA_TOP,
 TWO_STAGE_AIM_SPEED,
-VIEW_HEIGHT,
-VIEW_WIDTH,
 type Vec2,
 } from '../types/GameState'
 
@@ -137,16 +141,12 @@ const TICKER_ITEMS = [
 const TICKER_SEPARATOR = '　／　'
 /** ティッカー速度 (px/s)。実放送の読み取り速度 (毎秒 全角4字程度) に合わせた値 */
 const TICKER_SPEED_PX = 72
-const TICKER_LEFT = 120
 
 /** 右上 LIVE バッジの寸法と余白 (px)。可視領域の右端からこの余白で置く */
 const LIVE_BADGE_WIDTH = 166
 const LIVE_BADGE_HEIGHT = 26
 const LIVE_BADGE_TOP = 10
 const LIVE_BADGE_RIGHT_MARGIN = 10
-
-/** 上部スーパーの光学センタリング目標: L 字左帯を除いた映像エリアの左右中心 */
-const NEWS_SUPER_CENTER_X = PLAY_AREA_CENTER_X
 
 /**
  * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
@@ -166,7 +166,9 @@ private state: GameState | null = null
 private input: Input
 private gravity: GravityField
 private spawnGuard = new SpawnGuard()
-private background = new AerialBackground()
+private background = new AerialBackground(getActiveLayout())
+/** このシーンが現在従っているレイアウト (#28)。幾何は全てここから導く */
+private layout: Layout = getActiveLayout()
 /** カメラ演出用レイヤー: 背景とプレイ層を包み、シネマティックのズームはここへ適用する (UI 層は包まない) */
 private worldLayer = new Container()
 private playLayer = new Container()
@@ -209,22 +211,16 @@ private rng: () => number
 private microSampleAt = 0
 /** セーフティネット (spawnGuard.planFizzle) の次回判定時刻 */
 private nextFizzleCheckAt = 0
-/** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x (UI 層ローカル座標) */
-private uiCenterX = NEWS_SUPER_CENTER_X
-/** UI 層ローカル座標での可視領域の右端 x。横向きでは VIEW_WIDTH、縦向きでは可視幅 */
-private uiVisibleRightX = VIEW_WIDTH
 /**
- * ビューポートカメラの可視窓 (setViewportCamera で受け取る)。
- * main.ts の ticker は update() を先に実行し setViewportCamera は
- * その後に呼ぶため、シネマティックが使うのは前フレームに受け取った
- * 窓になる。被弾後はカメラ目標 (カラスの位置) が静止しパンが収束
- * するため、この 1 フレーム遅れに実害はない。
- * 被弾シネマティックのズームはステージ変換の内側で合成されるため、
- * focus の寄せ先は画面全体ではなくこの窓の中心でなければならない
- * (viewportCamera.cinematicViewFromViewport で変換して使う)
+ * UI の中心 x (上部スーパー・字幕のセンタリング目標)。
+ * L 字左帯を除いた映像エリアの左右中心 = アクティブなレイアウトの
+ * playAreaCenterX (#28)。レイアウト切替時に setLayout で引き直す
  */
-private viewportCamLeftX: number | null = null
-private viewportLocalCenterX = VIEW_WIDTH / 2
+private uiCenterX = getActiveLayout().playAreaCenterX
+/** UI 層での可視領域の右端 x = アクティブなレイアウトのビュー幅 (LIVE バッジ配置用) */
+private uiVisibleRightX = getActiveLayout().viewWidth
+/** ティッカー表示領域の左端 x (下帯の「速報」ブロック幅 + 余白。buildUI でレイアウトから決める) */
+private tickerLeft = 120
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -235,7 +231,13 @@ this.rng = rng
 this.input = new Input()
 // 重力源のたま（オーブ）はデバッグ／弾幕実験モード専用の表示。
 // 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
-this.gravity = new GravityField({ showMarkers: false })
+// 公転中心はアクティブなレイアウトのビュー中心、公転半径スケールは
+// プレイエリア幅の比率 (spawnGuard の先読みと一致させる。#28 Q1)
+this.gravity = new GravityField({
+showMarkers: false,
+center: this.layout.viewCenter,
+radiusScale: gravityOrbitRadiusScale(this.layout),
+})
 
 this.addChild(this.worldLayer)
 this.worldLayer.addChild(this.background.container)
@@ -250,7 +252,7 @@ this.buildUI()
 this.addChild(this.uiLayer)
 
 // タッチ/クリック: タップしたエリアを選択 (指で自機を隠さない)
-this.input.attachPointer(this, VIEW_WIDTH, VIEW_HEIGHT)
+this.input.attachPointer(this, this.layout.viewWidth, this.layout.viewHeight)
 this.input.onAction(action => {
 if (!this.state || this.state.gameOver) return
 if (this.hitCinematic !== null) {
@@ -263,11 +265,12 @@ return
 }
 // UI 帯 (L 字の左帯・下帯) へのタップはエリア選択にしない。
 // プレイエリアの矩形の外側は無視する
+const playArea = this.layout.playArea
 if (
-action.x < PLAY_AREA_LEFT ||
-action.x >= PLAY_AREA_RIGHT ||
-action.y < PLAY_AREA_TOP ||
-action.y >= PLAY_AREA_BOTTOM
+action.x < playArea.left ||
+action.x >= playArea.right ||
+action.y < playArea.top ||
+action.y >= playArea.bottom
 ) {
 return
 }
@@ -354,16 +357,17 @@ if (advanced.finished) {
 this.finishHitCinematic()
 return
 }
-// ズームの寄せ先は画面全体の中心ではなく、ビューポートカメラが
-// 実際に見せている窓の中心 (縦向きでは横クロップされた可視矩形)。
-// 画面全体基準で寄せると、ステージ変換との合成で focus が縦向きの
-// 可視窓の外/端へ押し出され、落ち着いた拡大図でカラスが見えなくなる
-const cineView = cinematicViewFromViewport(this.viewportCamLeftX, this.viewportLocalCenterX)
+// ズームの寄せ先は「実際に見えている窓」の中心。#28 以降は両向き
+// ともレイアウト全体が常に見えているため、窓 = アクティブな
+// レイアウト全体 (layoutViewWindow)。縦向きでもこの窓の中で
+// カラスが収まるよう、クランプもレイアウトのビュー寸法基準になる
+const cineView = layoutViewWindow(this.layout)
 const cam = hitCinematicCamera(
 this.hitCinematic.focus,
 this.hitCinematic.elapsedRealMs / HIT_CINEMATIC_DURATION_MS,
 cineView.center,
 cineView.size,
+{ x: this.layout.viewWidth, y: this.layout.viewHeight },
 )
 this.worldLayer.scale.set(cam.zoom)
 this.worldLayer.position.set(cam.x, cam.y)
@@ -438,43 +442,114 @@ skipRequested: false,
  * 危険度計算・スポーン時ガード・セーフティネット等のゲームルール自体は
  * 迂回しない (injectBullet は本物の spawnEnemyBullet を通す)。
  */
-/** ビューポートカメラの追従対象 (カラスの論理位置 x) */
-cameraFocusX(): number {
-return this.state?.player.x ?? PLAY_AREA_CENTER_X
-}
-
 /**
- * 縦向きカメラの可視領域を UI 層へ伝える (#25 ポイント9)。
- * camLeftX = 可視領域の左端 (ワールド座標)。UI 層をその分だけ寄せ、
- * L 字フレームと上部スーパーがクロップ下でも画面内に残るようにする。
- * localCenterX = UI 層のローカル座標 (原点 = 可視領域の左端) での中心。
- * UI 層の子はローカル座標で置かれるため、中心もローカル座標で受け取る
- * (ワールド座標のカメラ中心をそのまま使うと camLeftX 分だけ二重にずれる)。
- * 横向き (従来表示) では null を渡し、UI は従来位置に戻る
+ * レイアウト切替 (#28)。main.ts がアスペクトの変化 (回転・リサイズで
+ * 横⇄縦を跨いだとき) に呼ぶ。同じレイアウトなら何もしない。
+ *
+ * - アクティブなレイアウトを差し替え、背景・重力中心・UI (L 字
+ *   フレーム含む) を新しい幾何で引き直す
+ * - ゲーム状態 (スコア・経過時間・危険度) は保持する。危険度は
+ *   次フレームの updateDanger が新幾何で再計算する
+ * - プレイヤーは同じエリア index に留まり、セル内相対位置を保って
+ *   再配置する (remapPointAcrossLayouts)。移動中だった場合は目的地
+ *   (選択エリア) への経路を新幾何で組み直す
+ * - 進行中の被弾演出が保持する座標スナップショット (ダートの
+ *   アンカー・目標、シネマティックのズーム焦点) も同じ再配置で
+ *   新レイアウトへ移す (remapHitPresentationAcrossLayouts、#28 M1)。
+ *   不発フィードバックの座標も同じ方針で移す (#28 N1)
+ * - 弾・敵の座標は移さない: プレイエリア外へ出たものは通常の
+ *   カリングで消え、危険度は新幾何で正直に再計算される
+ *
+ * 契約 (N1): setLayout のうちアクティブなレイアウト
+ * (layout.setActiveLayout) の更新責任を持つのはこのメソッドだけ。
+ * TitleScene / GameOverScene の setLayout は自シーンの再配置のみを行い、
+ * グローバルな activeLayout には触れない (main.ts の applyLayout が
+ * 先に setActiveLayout し、本メソッドも冪等に同じ更新を行う)。
  */
-setViewportCamera(camLeftX: number | null, localCenterX: number): void {
-this.viewportCamLeftX = camLeftX
-this.viewportLocalCenterX = localCenterX
-this.uiLayer.position.x = camLeftX ?? 0
-// 可視領域の右端 (UI ローカル座標): 縦向きでは中心 = 可視幅 / 2 なので
-// 右端は localCenterX * 2。横向き (camLeftX = null) では画面幅そのもの
-const visibleRightX = camLeftX === null ? VIEW_WIDTH : localCenterX * 2
-if (this.uiVisibleRightX !== visibleRightX) {
-this.uiVisibleRightX = visibleRightX
-this.layoutLiveBadge()
-}
-if (this.uiCenterX !== localCenterX) {
-this.uiCenterX = localCenterX
-// 字幕テキストも帯と同じ中心へ追従させる (buildUI 時の初期位置のままでは
-// 中心が変わったときに帯とテキストが食い違う)
-this.captionText.x = localCenterX
-// 字幕帯も同じ中心へ即座に引き直す。帯は字幕の表示切替時にしか
-// 描かれないため、ここで引き直さないと最大で次の字幕サイクルまで
-// 帯だけ旧中心に残る
-if (this.captionVisible) this.drawCaptionBand()
-// スーパーと字幕のセンタリングを新しい中心で引き直す
+setLayout(layout: Layout): void {
+// 同 id なら早期リターンを先にする。呼び出し経路は main.ts の
+// applyLayout のみで、渡されるのは layoutForAspect が返す
+// LANDSCAPE_LAYOUT / PORTRAIT_LAYOUT のシングルトン (または
+// LANDSCAPE_LAYOUT 定数) だけなので、同 id = 同一オブジェクト =
+// 同一寸法が前提として成り立つ。そのため早期リターン後に
+// setActiveLayout しても乖離は起きないが、順序を入れ替えることで
+// 「同 id・別寸法のオブジェクト」が将来渡されても、グローバルな
+// activeLayout だけが先行して this.layout と食い違う事態を防ぐ。
+// この前提が変わる (id ごとに複数の Layout が生まれる等) 場合は
+// 早期リターンの条件を見直すこと
+if (layout.id === this.layout.id) return
+setActiveLayout(layout)
+const prev = this.layout
+this.layout = layout
+// Input のエッジ判定寸法も新しいレイアウトへ追随させる (#28)
+this.input.setViewSize(layout.viewWidth, layout.viewHeight)
+this.uiCenterX = layout.playAreaCenterX
+this.uiVisibleRightX = layout.viewWidth
+this.background.setLayout(layout)
+// 重力は中心と公転半径スケールを一緒に移す (#28 Q1): 縦向きでも
+// 全源がプレイエリア内に収まるよう半径を幅比率でスケールする
+this.gravity.setCenterAndOrbitScale(layout.viewCenter, gravityOrbitRadiusScale(layout))
+// 不発フィードバックの座標も新レイアウトへ移す (#28 N1)。寿命は最大
+// 300ms と短いが、座標スナップショットは移す方針 (M1) と揃える
+this.fizzleLayer.remapAcrossLayouts(prev, layout)
+this.buildUI()
+// スーパーと字幕は新しい中心で引き直す (次フレームの更新で再描画される)
 this.newsShown = ''
 this.captionShown = ''
+this.captionVisible = false
+if (this.state) {
+const state = this.state
+const pos = remapPointAcrossLayouts(
+{ x: state.player.x, y: state.player.y },
+prev,
+layout,
+)
+state.player.x = pos.x
+state.player.y = pos.y
+// マイクロ回避オフセットはセル寸法の比率でスケールして意味を保つ
+state.microOffset = {
+x: state.microOffset.x * (areaWidth(layout) / areaWidth(prev)),
+y: state.microOffset.y * (areaHeight(layout) / areaHeight(prev)),
+}
+if (state.path.length > 0) {
+state.path = planPath({ x: state.player.x, y: state.player.y }, state.selectedArea, state.enemyBullets)
+}
+this.transitOffset = { x: 0, y: 0 }
+// 被弾演出の座標スナップショットも新レイアウトへ移す (#28 M1)。
+// 移さないと、ダート中は旧幾何の補間が再配置済みのプレイヤー位置を
+// 上書きして位置が不連続になり、シネマティック中は旧 focus で
+// カメラを計算してカラスがズーム先から外れる
+const anchors = remapHitPresentationAcrossLayouts(
+{
+dartAnchor: this.hitDartAnchor,
+dartPlan: this.hitDartPlan,
+cinematicFocus: this.hitCinematic?.focus ?? null,
+},
+prev,
+layout,
+)
+this.hitDartAnchor = anchors.dartAnchor
+this.hitDartPlan = anchors.dartPlan
+if (this.hitCinematic !== null && anchors.cinematicFocus !== null) {
+this.hitCinematic.focus = anchors.cinematicFocus
+}
+// 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
+// 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
+// 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
+// 危険度計算が源として数える範囲 (±80px) に合わせる: その外の敵は
+// 危険度へ一切寄与しない (赤予告に出ない) ため残す意味がなく、
+// ±80 以内の敵は home / 投影として危険度に効くので落下カリングに
+// 任せる (docs/architecture.md「プレイエリア外へ出たものは通常の
+// カリングで消える」を敵の x 方向についても成立させる)
+const area = layout.playArea
+state.enemies = state.enemies.filter(enemy => {
+if (enemy.x < area.left - 80 || enemy.x > area.right + 80) {
+this.trailLayer.remove(enemy.id)
+return false
+}
+return true
+})
+this.updateUI()
 }
 }
 
@@ -503,6 +578,18 @@ dangerScores: state ? [...state.dangerScores] : [],
 trailIds: this.trailLayer.ids(),
 fizzleSeeds: this.fizzleLayer.activeSeeds(),
 steppedFrames,
+layoutId: this.layout.id,
+playerX: state ? state.player.x : null,
+playerY: state ? state.player.y : null,
+pathLength: state ? state.path.length : 0,
+pathDestination:
+state && state.path.length > 0
+? { x: state.path[state.path.length - 1].x, y: state.path[state.path.length - 1].y }
+: null,
+score: state?.score ?? 0,
+hitCinematicFocus: this.hitCinematic ? { ...this.hitCinematic.focus } : null,
+hitDartAnchor: this.hitDartAnchor ? { ...this.hitDartAnchor } : null,
+hitDartTarget: this.hitDartPlan ? { ...this.hitDartPlan.target } : null,
 }
 },
 stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {
@@ -554,6 +641,9 @@ return value
 }
 },
 rngCallCount: () => rngCalls,
+selectAreaByIndex: index => {
+this.selectArea(index)
+},
 }
 }
 
@@ -685,8 +775,9 @@ player.y += (dy / dist) * move
 }
 }
 
-player.x = clamp(player.x, PLAY_AREA_LEFT + player.radius, PLAY_AREA_RIGHT - player.radius)
-player.y = clamp(player.y, PLAY_AREA_TOP + player.radius, PLAY_AREA_BOTTOM - player.radius)
+const clampArea = this.layout.playArea
+player.x = clamp(player.x, clampArea.left + player.radius, clampArea.right - player.radius)
+player.y = clamp(player.y, clampArea.top + player.radius, clampArea.bottom - player.radius)
 
 // 長距離移動ボーナスの到達判定 (#25 ポイント7): 経路が尽きたフレームで
 // 目的地エリアに居れば評価する。途中で別の選択をすれば pending は
@@ -731,6 +822,7 @@ state.enemies,
 state.player,
 state.elapsedMs,
 FIZZLE_SHORT_HORIZON_MS,
+this.layout,
 ),
 )
 // 長期ネット: 一定間隔で FIZZLE_HORIZON_MS 先まで見る
@@ -742,6 +834,8 @@ state.enemyBullets,
 state.enemies,
 state.player,
 state.elapsedMs,
+FIZZLE_HORIZON_MS,
+this.layout,
 ),
 )
 }
@@ -850,19 +944,49 @@ this.state.nextScoreAt += 1000
 // -------------------------------------------------------------------- UI
 
 private buildUI(): void {
-// L 字ニュース枠: 左縦帯 + 下横帯 (画面固定・背景が傾いても揺れない)
+const layout = this.layout
+const area = layout.playArea
+const viewW = layout.viewWidth
+const viewH = layout.viewHeight
+const bandW = area.left
+const bottomBandH = viewH - area.bottom
+// レイアウト切替 (#28) での再構築: 旧レイアウトの UI 子要素を破棄して
+// から作り直す (初回は子要素が無いので何も起きない)
+for (const child of this.uiLayer.removeChildren()) {
+child.destroy({ children: true })
+}
+this.newsLineTexts = []
+this.newsAppliedOffsets = []
+this.uiCenterX = layout.playAreaCenterX
+this.uiVisibleRightX = viewW
+// 左帯上部の赤ヘッダー高さと下帯「速報」ブロック幅は、横向きの
+// 画面比率 (56/600・108/800) を保ってレイアウト寸法から導く
+// (横向きでは従来値 56 / 108 と完全一致する)
+const headerH = Math.round((56 * viewH) / 600)
+const sokuhouW = Math.round((108 * viewW) / 800)
+this.tickerLeft = sokuhouW + 12
+
+// L 字ニュース枠: 左縦帯 + 下横帯 (画面固定・背景が傾いても揺れない)。
+// 縦向きでは帯自体が縦長い L になる (#28: layout.ts の縦向き幾何)
 const leftBar = new Graphics()
-leftBar.rect(0, 0, PLAY_AREA_LEFT, VIEW_HEIGHT).fill({ color: COLORS.newsNavy, alpha: 0.94})
-leftBar.rect(0, 0, PLAY_AREA_LEFT, 56).fill({ color: COLORS.newsRed})
+leftBar.rect(0, 0, bandW, viewH).fill({ color: COLORS.newsNavy, alpha: 0.94})
+leftBar.rect(0, 0, bandW, headerH).fill({ color: COLORS.newsRed})
 this.uiLayer.addChild(leftBar)
 
+// LIVE 文字は帯幅に収まる大きさにする (縦向きの帯幅 34px では 18px の
+// 'LIVE' は幅がはみ出すため 14px に落とす。横向きは従来の 18px)
 const liveText = new Text({
 text: 'LIVE',
-style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 18, fill: 0xffffff, fontWeight: 'bold'},
+style: {
+fontFamily: NEWS_FONT_FAMILY,
+fontSize: layout.id === 'landscape' ? 18 : 14,
+fill: 0xffffff,
+fontWeight: 'bold',
+},
 })
 liveText.anchor.set(0.5)
-liveText.x = PLAY_AREA_LEFT / 2
-liveText.y = 28
+liveText.x = bandW / 2
+liveText.y = headerH / 2
 this.uiLayer.addChild(liveText)
 
 // 左帯の見出し (v5): 実際の放送の L 字画面を実測して決めた。
@@ -871,27 +995,31 @@ this.uiLayer.addChild(liveText)
 // 600px では 33〜38px 相当になるため、36px / 字送り 38px にした。
 // 実放送に倣い、帯には小さい項目を積まず見出し 1 本に絞る
 // (旧来の小さい STAGE 縦書きは廃止した)。
+// 縦向き (#28): 比率通りだと 1 字 46〜50px になり、字の幅が帯幅 34px を
+// 超えて帯の両側にはみ出す。そのため帯に収まる上限として 24px /
+// 字送り 26px を選んだ (画面高比では 3.0% で実測比率を外れるが、
+// 帯幅の比率 7.5% 側を優先した結果である)。
 const vertical = new Text({
 text: '花\n火\n大\n会\n打\nち\n上\nげ\n実\n施\n中',
 style: {
 fontFamily: NEWS_FONT_FAMILY,
-fontSize: 36,
+fontSize: layout.id === 'landscape' ? 36 : 24,
 fill: 0xffffff,
 fontWeight: 'bold',
 align: 'center',
-lineHeight: 38,
+lineHeight: layout.id === 'landscape' ? 38 : 26,
 },
 })
 vertical.anchor.set(0.5, 0)
-vertical.x = PLAY_AREA_LEFT / 2
-vertical.y = 70
+vertical.x = bandW / 2
+vertical.y = headerH + 14
 this.uiLayer.addChild(vertical)
 
 const bottomBar = new Graphics()
 bottomBar
-.rect(0, PLAY_AREA_BOTTOM, VIEW_WIDTH, VIEW_HEIGHT - PLAY_AREA_BOTTOM)
+.rect(0, area.bottom, viewW, bottomBandH)
 .fill({ color: COLORS.newsNavy, alpha: 0.96})
-bottomBar.rect(0, PLAY_AREA_BOTTOM, 108, VIEW_HEIGHT - PLAY_AREA_BOTTOM).fill({
+bottomBar.rect(0, area.bottom, sokuhouW, bottomBandH).fill({
 color: COLORS.newsRed,
 })
 this.uiLayer.addChild(bottomBar)
@@ -901,8 +1029,8 @@ text: '速報',
 style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 20, fill: 0xffffff, fontWeight: 'bold'},
 })
 sokuhou.anchor.set(0.5)
-sokuhou.x = 54
-sokuhou.y = PLAY_AREA_BOTTOM + 20
+sokuhou.x = sokuhouW / 2
+sokuhou.y = area.bottom + bottomBandH / 2
 this.uiLayer.addChild(sokuhou)
 
 // 下帯はティッカー (v4): 情報項目の羅列が左へ流れ続ける。
@@ -910,7 +1038,7 @@ this.uiLayer.addChild(sokuhou)
 // マスクした表示領域にしてテキストだけをスクロールさせる
 const tickerClip = new Graphics()
 tickerClip
-.rect(TICKER_LEFT, PLAY_AREA_BOTTOM, VIEW_WIDTH - TICKER_LEFT, VIEW_HEIGHT - PLAY_AREA_BOTTOM)
+.rect(this.tickerLeft, area.bottom, viewW - this.tickerLeft, bottomBandH)
 .fill({ color: 0xffffff})
 const tickerContainer = new Container()
 tickerContainer.mask = tickerClip
@@ -923,7 +1051,7 @@ text: tickerOneSet,
 style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 17, fill: 0xeaf2ff},
 })
 this.tickerText.anchor.set(0, 0.5)
-this.tickerText.y = PLAY_AREA_BOTTOM + 20
+this.tickerText.y = area.bottom + bottomBandH / 2
 this.tickerCopyWidth = this.tickerText.width
 this.tickerText.text = tickerOneSet.repeat(3)
 tickerContainer.addChild(this.tickerText)
@@ -932,7 +1060,7 @@ tickerContainer.addChild(this.tickerText)
 // 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず、可読性は太字の
 // 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)。
 // v7: 行ごとに Text を分け、各行の「インク (実際に塗られる字形) の中心」が
-// 映像エリアの左右中央 (NEWS_SUPER_CENTER_X) に来るよう光学センタリングする。従来は複数行
+// 映像エリアの左右中央 (uiCenterX = レイアウトの playAreaCenterX) に来るよう光学センタリングする。従来は複数行
 // Text の送り幅 (advance) 中心で揃えていたため、字形のインク中心が最大で
 // 約 1.5px 左に寄って見えた。実測と補正方法は setNewsSuper /
 // measureNewsInkOffset を参照。
@@ -953,12 +1081,10 @@ align: 'center',
 })
 this.captionText.anchor.set(0.5, 0.5)
 this.captionText.x = this.uiCenterX
-this.captionText.y = PLAY_AREA_BOTTOM - 24
+this.captionText.y = area.bottom - 24
 this.uiLayer.addChild(this.captionText)
 
-// 右上の生中継バッジ: 可視領域の右端基準で置く (layoutLiveBadge)。
-// ワールド右端 (VIEW_WIDTH) 固定だと、縦向きの横クロップでは
-// バッジが可視領域の外に出てしまう
+// 右上の生中継バッジ: レイアウトのビュー右端基準で置く (layoutLiveBadge)
 this.liveBadge = new Graphics()
 this.uiLayer.addChild(this.liveBadge)
 this.liveBadgeText = new Text({
@@ -973,7 +1099,7 @@ this.scoreText = new Text({
 text: 'スコア: 0',
 style: { fontFamily: 'sans-serif', fontSize: 22, fill: 0xffffff, fontWeight: 'bold'},
 })
-this.scoreText.x = PLAY_AREA_LEFT + 16
+this.scoreText.x = bandW + 16
 this.scoreText.y = 10
 this.uiLayer.addChild(this.scoreText)
 
@@ -981,7 +1107,7 @@ this.areaText = new Text({
 text: 'エリア: 2',
 style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xbfe3ff},
 })
-this.areaText.x = PLAY_AREA_LEFT + 16
+this.areaText.x = bandW + 16
 this.areaText.y = 40
 this.uiLayer.addChild(this.areaText)
 }
@@ -1006,7 +1132,7 @@ this.liveBadgeText.y = LIVE_BADGE_TOP + LIVE_BADGE_HEIGHT / 2
 
 /** 字幕帯を現在の UI 中心とテキスト幅で引き直す (幾何は newsCaption の純粋関数) */
 private drawCaptionBand(): void {
-const rect = captionBandRect(this.uiCenterX, this.captionText.width, PLAY_AREA_BOTTOM)
+const rect = captionBandRect(this.uiCenterX, this.captionText.width, this.layout.playArea.bottom)
 this.captionBand.clear()
 this.captionBand
 .rect(rect.x, rect.y, rect.width, rect.height)
@@ -1029,7 +1155,7 @@ this.state.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 /**
  * 上部ニュース (スーパー) を行単位で表示する (v7)。
  * 各行を独立した Text にし、行ごとに「インク中心」が映像エリアの
- * 左右中央 (NEWS_SUPER_CENTER_X = L 字左帯を除いた中心) へ来るよう
+ * 左右中央 (uiCenterX = L 字左帯を除いた映像エリアの中心) へ来るよう
  * x を補正する (光学センタリング)。行送りは従来と同じ 33px、開始 y も
  * 従来と同じ 42px で、他の要素 (L 字・字幕・ティッカー) は動かさない。
  */
@@ -1194,7 +1320,7 @@ this.refineNewsCentering()
 // ティッカー: 経過時間からオフセットを決め、1 セット分で循環させる
 if (this.tickerCopyWidth > 0) {
 const offset = ((now / 1000) * TICKER_SPEED_PX) % this.tickerCopyWidth
-this.tickerText.x = TICKER_LEFT - offset
+this.tickerText.x = this.tickerLeft - offset
 }
 
 // 音声字幕: 実況・解説の発話を周期表示する。発話の無い間は帯ごと消す
@@ -1292,11 +1418,12 @@ const state = this.state
 state.bullets = state.bullets.filter(bullet => {
 bullet.x += bullet.vx * dt
 bullet.y += bullet.vy * dt
+const cullArea = this.layout.playArea
 if (
-bullet.x < PLAY_AREA_LEFT - 10 ||
-bullet.x > PLAY_AREA_RIGHT + 10 ||
-bullet.y < PLAY_AREA_TOP - 10 ||
-bullet.y > PLAY_AREA_BOTTOM + 10
+bullet.x < cullArea.left - 10 ||
+bullet.x > cullArea.right + 10 ||
+bullet.y < cullArea.top - 10 ||
+bullet.y > cullArea.bottom + 10
 ) {
 this.trailLayer.remove(bullet.id)
 return false
@@ -1322,9 +1449,10 @@ const vy = ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FAL
 // 不可なら今回のスポーン自体を見送る (次回は 1 秒後)
 let x: number | null = null
 for (let attempt = 0; attempt < ENEMY_SPAWN_MAX_ATTEMPTS; attempt++) {
+const spawnArea = this.layout.playArea
 const candidateX =
-PLAY_AREA_LEFT + 50 + this.rng() * (PLAY_AREA_RIGHT - PLAY_AREA_LEFT - 100)
-if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies)) {
+spawnArea.left + 50 + this.rng() * (spawnArea.right - spawnArea.left - 100)
+if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout)) {
 x = candidateX
 break
 }
@@ -1357,7 +1485,7 @@ const state = this.state
 state.enemies = state.enemies.filter(enemy => {
 enemy.x += enemy.vx * dt
 enemy.y += enemy.vy * dt
-if (enemy.y > PLAY_AREA_BOTTOM + 30) {
+if (enemy.y > this.layout.playArea.bottom + 30) {
 this.trailLayer.remove(enemy.id)
 return false
 }
@@ -1435,6 +1563,7 @@ this.state.enemyBullets,
 this.state.enemies,
 this.state.player,
 this.state.elapsedMs,
+this.layout,
 )
 ) {
 return null
@@ -1449,7 +1578,7 @@ const dt = deltaMs / 1000
 const state = this.state
 const player = state.player
 const homingTarget = { x: player.x, y: player.y}
-const convergePoint = { x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2}
+const convergePoint = { x: this.layout.viewCenter.x, y: this.layout.viewCenter.y }
 const twoStageTarget = { x: player.x, y: player.y, speed: TWO_STAGE_AIM_SPEED}
 state.enemyBullets = state.enemyBullets.filter(bullet => {
 this.gravity.applyTo(bullet, deltaMs)
@@ -1464,12 +1593,13 @@ twoStageTarget,
 bullet.x += bullet.vx * dt
 bullet.y += bullet.vy * dt
 const age = state.elapsedMs - bullet.spawnedAt
+const bulletArea = this.layout.playArea
 if (
 age > bullet.lifespan ||
-bullet.x < PLAY_AREA_LEFT - 60 ||
-bullet.x > PLAY_AREA_RIGHT + 60 ||
-bullet.y < PLAY_AREA_TOP - 60 ||
-bullet.y > PLAY_AREA_BOTTOM + 60
+bullet.x < bulletArea.left - 60 ||
+bullet.x > bulletArea.right + 60 ||
+bullet.y < bulletArea.top - 60 ||
+bullet.y > bulletArea.bottom + 60
 ) {
 this.trailLayer.remove(bullet.id)
 return false

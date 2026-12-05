@@ -38,7 +38,7 @@
 
 ## 表示サイズ
 
-論理解像度は 800×600。canvas は CSS で拡大せず、`src/main.ts` の `renderer.resize()` と `stage.scale` で viewport に収まる実 canvas サイズへ合わせる。
+論理解像度は横向き 800×600 / 縦向き 450×800 (#28 のレイアウト方式: 縦向きでは L 字フレーム自体を縦向きに組み替え、残りの領域を 3×3 に分割する)。canvas は CSS で拡大せず、`src/main.ts` の `renderer.resize()` と `stage.scale` で viewport に収まる実 canvas サイズへ合わせる。
 
 ## フッター（訪問カウンタ・バージョン）
 

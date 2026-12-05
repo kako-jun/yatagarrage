@@ -7,22 +7,15 @@ import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
 import { showVisitCounter } from './lib/visit-counter'
 import type { IntegrationTestHook } from './testing/integrationTestHook'
+import { createInitialGameState } from './types/GameState'
 import {
-PLAY_AREA_CENTER_X,
-createInitialGameState,
-VIEW_HEIGHT,
-VIEW_WIDTH,
-} from './types/GameState'
-import {
-isPortraitViewport,
-portraitStageScale,
-smoothCameraCenterX,
-stageOffsetX,
-uiLocalCenterX,
-visibleWorldWidth,
-} from './game/viewportCamera'
-
-const VIEW_ASPECT = VIEW_WIDTH / VIEW_HEIGHT
+  fitInsideDisplaySize,
+  LANDSCAPE_LAYOUT,
+  layoutForAspect,
+  PORTRAIT_LAYOUT,
+  setActiveLayout,
+  type Layout,
+} from './game/layout'
 
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('root')
@@ -32,54 +25,68 @@ async function bootstrap(): Promise<void> {
 
   const app = new Application()
   await app.init({
-    width: VIEW_WIDTH,
-    height: VIEW_HEIGHT,
+    width: LANDSCAPE_LAYOUT.viewWidth,
+    height: LANDSCAPE_LAYOUT.viewHeight,
     background: COLORS.background,
     resolution: window.devicePixelRatio || 1,
     autoDensity: true,
     antialias: true,
   })
   root.appendChild(app.canvas)
-  // ビューポート変換 (#25 ポイント9): 'fit' = 従来の fit-inside (横向きは
-  // これのみで従来と完全同一)、'camera' = 縦向きゲーム中の高さ基準
-  // フィット + 横クロップ + カメラパン。切替時のみ renderer を
-  // リサイズし、毎フレームはステージ変換 (scale/position) の更新だけで済む
-  let stageMode: 'fit' | 'camera' = 'fit'
+
+  // レイアウト (#28): 画面アスペクトで選んだレイアウト (縦長なら
+  // 縦向き、それ以外は横向き) を全シーン (タイトル・ゲーム・
+  // ゲームオーバー) へ適用する。例外は DebugScene だけで、開発者向け
+  // ツールのため横向き固定とし、表示中はレイアウトも横向きに保つ
+  // (DebugScene 自体はレイアウトを持たないので、適用で壊れることはない)。
+  // どちらのレイアウトも fit-inside で丸ごと収める (クロップ・
+  // カメラパンはしない)。適用はレイアウトが切り替わったときと
+  // 表示領域の大きさが変わったときだけで、毎フレームの再描画・
+  // リサイズはしない
   let gameSceneRef: GameScene | null = null
-  let cameraCenterX = PLAY_AREA_CENTER_X
-  const applyCameraSize = (): void => {
-    app.renderer.resize(root.clientWidth, root.clientHeight)
-    app.canvas.style.width = `${root.clientWidth}px`
-    app.canvas.style.height = `${root.clientHeight}px`
-    stageMode = 'camera'
-  }
-  const resizeCanvas = (): void => {
-    // フッター帯を除いた #root の領域に、アスペクト比を保って収める
-    const availW = root.clientWidth
-    const availH = root.clientHeight
-    const availAspect = availW / availH
-    const displayH =
-      availAspect > VIEW_ASPECT ? Math.floor(availH) : Math.floor(availW / VIEW_ASPECT)
-    const displayW = Math.floor(displayH * VIEW_ASPECT)
-    app.renderer.resize(displayW, displayH)
-    app.stage.scale.set(displayW / VIEW_WIDTH)
+  let titleSceneRef: TitleScene | null = null
+  let gameOverSceneRef: GameOverScene | null = null
+  let sceneManagerRef: SceneManager | null = null
+  let appliedLayout: Layout | null = null
+  let appliedAvailW = -1
+  let appliedAvailH = -1
+  const desiredLayout = (): Layout =>
+    sceneManagerRef?.current === 'debug'
+      ? LANDSCAPE_LAYOUT
+      : layoutForAspect(root.clientWidth, root.clientHeight)
+  const applyLayout = (layout: Layout): void => {
+    setActiveLayout(layout)
+    gameSceneRef?.setLayout(layout)
+    titleSceneRef?.setLayout(layout)
+    gameOverSceneRef?.setLayout(layout)
+    const { width, height } = fitInsideDisplaySize(layout, root.clientWidth, root.clientHeight)
+    app.renderer.resize(width, height)
+    app.stage.scale.set(width / layout.viewWidth)
     app.stage.position.set(0, 0)
-    app.canvas.style.width = `${displayW}px`
-    app.canvas.style.height = `${displayH}px`
-    stageMode = 'fit'
-    gameSceneRef?.setViewportCamera(null, PLAY_AREA_CENTER_X)
+    app.canvas.style.width = `${width}px`
+    app.canvas.style.height = `${height}px`
+    appliedLayout = layout
+    appliedAvailW = root.clientWidth
+    appliedAvailH = root.clientHeight
   }
-  resizeCanvas()
-  window.addEventListener('resize', () => {
-    if (stageMode === 'camera') applyCameraSize()
-    else resizeCanvas()
-  })
+  const refreshLayout = (): void => {
+    const layout = desiredLayout()
+    if (
+      layout !== appliedLayout ||
+      root.clientWidth !== appliedAvailW ||
+      root.clientHeight !== appliedAvailH
+    ) {
+      applyLayout(layout)
+    }
+  }
+  window.addEventListener('resize', refreshLayout)
 
   const buildVersion = document.getElementById('build-version')
   if (buildVersion !== null) buildVersion.textContent = `v${__BUILD_DATE__}`
   void showVisitCounter()
 
   const sceneManager = new SceneManager()
+  sceneManagerRef = sceneManager
   app.stage.addChild(sceneManager.world)
 
   const gameScene = new GameScene()
@@ -90,6 +97,7 @@ async function bootstrap(): Promise<void> {
     gameScene.initWithState(createInitialGameState())
     sceneManager.show('game')
   })
+  gameOverSceneRef = gameOverScene
 
   const titleScene = new TitleScene(
     () => {
@@ -101,6 +109,7 @@ async function bootstrap(): Promise<void> {
       sceneManager.show('debug')
     }
   )
+  titleSceneRef = titleScene
 
   debugScene.onBack = () => sceneManager.show('title')
 
@@ -114,40 +123,19 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('gameover', gameOverScene)
   sceneManager.registerScene('debug', debugScene)
   sceneManager.show('title')
+  refreshLayout()
 
   app.ticker.add(ticker => {
+    // シーン遷移・回転・リサイズによるレイアウト切替は、シーンの
+    // 更新より先に適用する (切替フレームから新幾何で描くため)。
+    // 描画変換はステージ変換ただ 1 つで、タップの getLocalPosition も
+    // 同じ変換から逆算されるため、レイアウトが切り替わっても
+    // タップ判定は自動で一致する
+    refreshLayout()
     if (sceneManager.current === 'game') {
       gameScene.update(ticker)
     } else if (sceneManager.current === 'debug') {
       debugScene.update(ticker)
-    }
-    // 縦向きカメラ (#25 ポイント9): ゲーム中のみ有効。描画変換は
-    // ステージ変換ただ 1 つで、タップの getLocalPosition も同じ変換から
-    // 逆算されるため、パンしてもタップマッピングはズレない
-    const availW = root.clientWidth
-    const availH = root.clientHeight
-    const wantCamera = isPortraitViewport(availW, availH) && sceneManager.current === 'game'
-    if (wantCamera) {
-      if (stageMode !== 'camera') {
-        cameraCenterX = gameScene.cameraFocusX()
-        applyCameraSize()
-      }
-      const scale = portraitStageScale(availW, availH)
-      const visibleW = visibleWorldWidth(availW, scale)
-      cameraCenterX = smoothCameraCenterX(
-        cameraCenterX,
-        gameScene.cameraFocusX(),
-        ticker.deltaMS,
-        visibleW,
-      )
-      app.stage.scale.set(scale)
-      app.stage.position.set(stageOffsetX(cameraCenterX, scale, availW), 0)
-      // UI 層の原点は可視左端 (camLeftX) へ寄るため、中心はワールド座標の
-      // ままではなく UI ローカル座標へ変換して渡す (二重オフセット防止)
-      const camLeftX = cameraCenterX - visibleW / 2
-      gameScene.setViewportCamera(camLeftX, uiLocalCenterX(cameraCenterX, camLeftX))
-    } else if (stageMode !== 'fit') {
-      resizeCanvas()
     }
   })
 
@@ -165,6 +153,19 @@ async function bootstrap(): Promise<void> {
       },
       pauseTicker: () => app.ticker.stop(),
       resumeTicker: () => app.ticker.start(),
+      // レイアウト切替の駆動 (#28 の TC-L-32〜34 用): 本番の applyLayout と
+      // 同じ順序 (setActiveLayout → 各シーンの setLayout) で setLayout を
+      // 呼ぶ。ただし本番と完全には等価ではない: appliedLayout /
+      // appliedAvailW/H は更新しないため、フック後に ticker を再開すると
+      // refreshLayout が本番の望ましいレイアウトへ戻す。描画リサイズも
+      // 伴わない (観測対象はゲーム状態と幾何のみ)
+      setLayoutById: id => {
+        const layout = id === 'portrait' ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT
+        setActiveLayout(layout)
+        gameScene.setLayout(layout)
+        titleScene.setLayout(layout)
+        gameOverScene.setLayout(layout)
+      },
     }
     window.__yatagarrageTest = hook
   }

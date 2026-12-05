@@ -134,6 +134,51 @@ describe('Input pointer', () => {
   })
 })
 
+describe('Input.setViewSize (レイアウト切替への追随: #28 Q1)', () => {
+  const setup = () => {
+    const input = new Input()
+    const target = new Container()
+    input.attachPointer(target, 800, 600)
+    const actions: PointerAction[] = []
+    input.onAction(a => actions.push(a))
+    return { input, target, actions }
+  }
+  const fireAt = (target: Container, x: number, y: number) => {
+    target.emit('pointerdown', {
+      global: new Point(0, 0),
+      getLocalPosition: () => new Point(x, y),
+    } as never)
+  }
+
+  it('setViewSize で寸法を更新すると、エッジ分類が新しい寸法基準になる', () => {
+    const { input, target, actions } = setup()
+    // 横向き 800×600 では (500, 400) は内側 (move)
+    fireAt(target, 500, 400)
+    expect(actions[0].type).toBe('move')
+    // 縦向き 450×800 へ切り替えると、同じ点は右エッジ (x > 450-100) で shoot
+    input.setViewSize(450, 800)
+    fireAt(target, 500, 400)
+    expect(actions[1].type).toBe('shoot')
+    // 縦向きでは下部 (y=750) は下エッジ (y > 800-100) で shoot、
+    // 中央 (225, 400) は move になる
+    fireAt(target, 225, 750)
+    expect(actions[2].type).toBe('shoot')
+    fireAt(target, 225, 400)
+    expect(actions[3].type).toBe('move')
+  })
+
+  it('setViewSize を何度呼んでもリスナーは重複せず、1 タップ = 1 アクションのまま', () => {
+    const { input, target, actions } = setup()
+    input.setViewSize(450, 800)
+    input.setViewSize(800, 600)
+    input.setViewSize(450, 800)
+    fireAt(target, 225, 400)
+    expect(actions).toHaveLength(1)
+    fireAt(target, 225, 400)
+    expect(actions).toHaveLength(2)
+  })
+})
+
 describe('Input pointer 追加観点 (IN-02..IN-07)', () => {
   const setup = (viewWidth = 800, viewHeight = 600, edgeThreshold?: number) => {
     const input = new Input()

@@ -1,19 +1,9 @@
-import {
-  Bullet,
-  Enemy,
-  ENEMY_SPAWN_Y,
-  PLAY_AREA_BOTTOM,
-  PLAY_AREA_LEFT,
-  PLAY_AREA_RIGHT,
-  PLAY_AREA_TOP,
-  TWO_STAGE_AIM_SPEED,
-  VIEW_HEIGHT,
-  VIEW_WIDTH,
-} from '../types/GameState'
+import { Bullet, Enemy, ENEMY_SPAWN_Y, TWO_STAGE_AIM_SPEED } from '../types/GameState'
 import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
 import { applyBulletBehaviors } from './bulletBehaviors'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
 import { GravityField } from './GravityField'
+import { getActiveLayout, gravityOrbitRadiusScale, type Layout } from './layout'
 
 /**
  * 安全エリア保証 (kako 指示, Issue #16): 少なくとも 1 エリアは常に
@@ -118,8 +108,14 @@ export const ENEMY_ONLY_DANGER_LIMIT = DANGER_THRESHOLD - 0.35
 export const ENEMY_SPAWN_MAX_ATTEMPTS = 8
 /** enemySpawnOk のシミュレーション刻み (ms)。敵の落下は等速直線なので、スポーン時ガードのような細かい刻みは不要 */
 export const ENEMY_SPAWN_CHECK_STEP_MS = 50
-/** enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒) を覆う */
-export const ENEMY_SPAWN_HORIZON_MS = 7000
+/**
+ * enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまでを覆う。
+ * 横向きでは最大で (560+50)/100 ≈ 6.1 秒、縦向き (#28、プレイエリア
+ * 下端 747) では (747+50)/100 ≈ 8.0 秒かかるため、その両方を覆う値にする。
+ * 横向きでは全敵が 6.1 秒までに抜けてループが早期終了するので、
+ * 上限を伸ばしても横向きの判定結果は変わらない
+ */
+export const ENEMY_SPAWN_HORIZON_MS = 8200
 
 type SimState = {
   bullets: Bullet[]
@@ -132,8 +128,15 @@ function createSimulation(
   bullets: readonly Bullet[],
   enemies: readonly Enemy[],
   nowMs: number,
+  layout: Layout,
 ): SimState {
-  const gravity = new GravityField({ showMarkers: false })
+  // 重力源の公転中心・半径スケールは GameScene 側の GravityField と
+  // 一致させる (引数で受け取ったレイアウトから導く。#28 / Q1)
+  const gravity = new GravityField({
+    showMarkers: false,
+    center: layout.viewCenter,
+    radiusScale: gravityOrbitRadiusScale(layout),
+  })
   if (nowMs > 0) gravity.update(nowMs)
   return {
     bullets: bullets.map(b => ({ ...b, data: { ...b.data } })),
@@ -143,13 +146,19 @@ function createSimulation(
 }
 
 /** 先読みを 1 フレーム進める (GameScene.updateEnemyBullets と同じ規則) */
-function stepSimulation(sim: SimState, player: { x: number; y: number }, t: number): void {
+function stepSimulation(
+  sim: SimState,
+  player: { x: number; y: number },
+  t: number,
+  layout: Layout,
+): void {
+  const area = layout.playArea
   const dt = SPAWN_GUARD_STEP_MS / 1000
   sim.gravity.update(SPAWN_GUARD_STEP_MS)
   sim.enemies = sim.enemies.filter(e => {
     e.x += e.vx * dt
     e.y += e.vy * dt
-    return e.y <= PLAY_AREA_BOTTOM + 30
+    return e.y <= area.bottom + 30
   })
   sim.bullets = sim.bullets.filter(b => {
     sim.gravity.applyTo(b, SPAWN_GUARD_STEP_MS)
@@ -157,7 +166,7 @@ function stepSimulation(sim: SimState, player: { x: number; y: number }, t: numb
       nowMs: t,
       dtMs: SPAWN_GUARD_STEP_MS,
       homingTarget: player,
-      convergePoint: { x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 },
+      convergePoint: { x: layout.viewCenter.x, y: layout.viewCenter.y },
       twoStageBehavior: 'aim',
       twoStageTarget: { x: player.x, y: player.y, speed: TWO_STAGE_AIM_SPEED },
     })
@@ -166,16 +175,16 @@ function stepSimulation(sim: SimState, player: { x: number; y: number }, t: numb
     const age = t - b.spawnedAt
     return !(
       age > b.lifespan ||
-      b.x < PLAY_AREA_LEFT - 60 ||
-      b.x > PLAY_AREA_RIGHT + 60 ||
-      b.y < PLAY_AREA_TOP - 60 ||
-      b.y > PLAY_AREA_BOTTOM + 60
+      b.x < area.left - 60 ||
+      b.x > area.right + 60 ||
+      b.y < area.top - 60 ||
+      b.y > area.bottom + 60
     )
   })
 }
 
-function distanceToRect(x: number, y: number, index: number): number {
-  const rect = areaRect(index)
+function distanceToRect(x: number, y: number, index: number, layout: Layout): number {
+  const rect = areaRect(index, layout)
   const dx = Math.max(rect.x - x, 0, x - (rect.x + rect.width))
   const dy = Math.max(rect.y - y, 0, y - (rect.y + rect.height))
   return Math.hypot(dx, dy)
@@ -189,19 +198,29 @@ function distanceToRect(x: number, y: number, index: number): number {
  * 判定としては等価になる。danger.ts 側の定数・規則が変わったら
  * こちらも追随が必要
  */
-function contributesToArea(bullet: Bullet, index: number): boolean {
-  if (areaFromPoint(bullet.x, bullet.y) === index) return true
+function contributesToArea(bullet: Bullet, index: number, layout: Layout): boolean {
+  const area = layout.playArea
+  if (areaFromPoint(bullet.x, bullet.y, layout) === index) return true
   for (const t of [0.35, 0.7, 1.0]) {
     const px = bullet.x + bullet.vx * t
     const py = bullet.y + bullet.vy * t
-    if (px < PLAY_AREA_LEFT || px > PLAY_AREA_RIGHT || py < PLAY_AREA_TOP || py > PLAY_AREA_BOTTOM) {
+    if (px < area.left || px > area.right || py < area.top || py > area.bottom) {
       continue
     }
-    if (areaFromPoint(px, py) === index) return true
+    if (areaFromPoint(px, py, layout) === index) return true
   }
-  return distanceToRect(bullet.x, bullet.y, index) <= 46
+  return distanceToRect(bullet.x, bullet.y, index, layout) <= 46
 }
 
+/**
+ * 安全エリア保証の判定群 (#28 S2 でレイアウトを明示化)。
+ *
+ * 幾何は全メソッドとも Layout を引数で受け取る (省略時はアクティブな
+ * レイアウト = areas / danger と同じ流儀)。かつては内部で
+ * getActiveLayout() を直接参照していたため、テストがグローバルな
+ * アクティブレイアウトの差し替え・復元に依存していたが、呼び出し側
+ * (GameScene) が自シーンのレイアウトを明示的に渡す形に統一した。
+ */
 export class SpawnGuard {
   /**
    * 敵スポーン位置の可否: 候補位置 (x, 落下速度 vy) に敵を出すと、
@@ -210,14 +229,19 @@ export class SpawnGuard {
    * 落下と合わせてシミュレーションする。true = 出してよい。
    * 敵の落下は等速直線なので、この予測は正確 (ずれなし)。
    */
-  enemySpawnOk(candidateX: number, candidateVy: number, enemies: readonly Enemy[]): boolean {
+  enemySpawnOk(
+    candidateX: number,
+    candidateVy: number,
+    enemies: readonly Enemy[],
+    layout: Layout = getActiveLayout(),
+  ): boolean {
     const simEnemies = enemies.map(e => ({ x: e.x, y: e.y, vx: e.vx, vy: e.vy }))
     simEnemies.push({ x: candidateX, y: ENEMY_SPAWN_Y, vx: 0, vy: candidateVy })
     const stepMs = ENEMY_SPAWN_CHECK_STEP_MS
     const dt = stepMs / 1000
     // 候補が画面を抜けるまで
     for (let t = 0; t <= ENEMY_SPAWN_HORIZON_MS; t += stepMs) {
-      const scores = computeAreaDanger([], simEnemies)
+      const scores = computeAreaDanger([], simEnemies, layout)
       if (scores.some(score => score >= ENEMY_ONLY_DANGER_LIMIT)) return false
       for (const e of simEnemies) {
         e.x += e.vx * dt
@@ -225,7 +249,7 @@ export class SpawnGuard {
       }
       // 画面を抜けた敵を取り除く (候補が抜けたら終了)
       for (let i = simEnemies.length - 1; i >= 0; i--) {
-        if (simEnemies[i].y > PLAY_AREA_BOTTOM + 30) simEnemies.splice(i, 1)
+        if (simEnemies[i].y > layout.playArea.bottom + 30) simEnemies.splice(i, 1)
       }
       if (simEnemies.length === 0) break
     }
@@ -244,16 +268,17 @@ export class SpawnGuard {
     enemies: readonly Enemy[],
     player: { x: number; y: number },
     nowMs: number,
+    layout: Layout = getActiveLayout(),
   ): boolean {
-    const sim = createSimulation(bullets, enemies, nowMs)
+    const sim = createSimulation(bullets, enemies, nowMs, layout)
     sim.bullets.push({ ...candidate, data: { ...candidate.data } })
     const limit = DANGER_THRESHOLD - SPAWN_GUARD_MARGIN
     const blanketed = (): boolean =>
-      computeAreaDanger(sim.bullets, sim.enemies).every(score => score >= limit)
+      computeAreaDanger(sim.bullets, sim.enemies, layout).every(score => score >= limit)
     if (blanketed()) return true
     const stepCount = Math.floor(SPAWN_GUARD_HORIZON_MS / SPAWN_GUARD_STEP_MS)
     for (let step = 1; step <= stepCount; step++) {
-      stepSimulation(sim, player, nowMs + step * SPAWN_GUARD_STEP_MS)
+      stepSimulation(sim, player, nowMs + step * SPAWN_GUARD_STEP_MS, layout)
       if (blanketed()) return true
     }
     return false
@@ -279,19 +304,20 @@ export class SpawnGuard {
     player: { x: number; y: number },
     nowMs: number,
     horizonMs: number = FIZZLE_HORIZON_MS,
+    layout: Layout = getActiveLayout(),
   ): Set<number> | null {
     const removed = new Set<number>()
     for (let round = 0; round < FIZZLE_MAX_ROUNDS; round++) {
       const remaining = bullets.filter(b => !removed.has(b.id))
-      const sim = createSimulation(remaining, enemies, nowMs)
+      const sim = createSimulation(remaining, enemies, nowMs, layout)
       const stepCount = Math.floor(horizonMs / SPAWN_GUARD_STEP_MS)
       let roundIds: Set<number> | null = null
       for (let step = 1; step <= stepCount; step++) {
-        stepSimulation(sim, player, nowMs + step * SPAWN_GUARD_STEP_MS)
-        const scores = computeAreaDanger(sim.bullets, sim.enemies)
+        stepSimulation(sim, player, nowMs + step * SPAWN_GUARD_STEP_MS, layout)
+        const scores = computeAreaDanger(sim.bullets, sim.enemies, layout)
         if (!scores.every(score => score >= DANGER_THRESHOLD - FIZZLE_MARGIN)) continue
         // 敵本体だけの寄与 (弾を全部消しても残るスコア)
-        const enemyOnly = computeAreaDanger([], sim.enemies)
+        const enemyOnly = computeAreaDanger([], sim.enemies, layout)
         // 救済可能なエリア (敵だけでは赤くならない) をスコアの低い
         // 順に最大 2 つ救う。1 つだけだと、先読みと実軌道のずれで
         // 片方のエリアが予測より早く赤くなるケース (閾値ちょうどの
@@ -303,7 +329,7 @@ export class SpawnGuard {
         if (savable.length === 0) return removed.size > 0 ? removed : null
         roundIds = new Set<number>()
         for (const b of sim.bullets) {
-          if (savable.some(i => contributesToArea(b, i))) roundIds.add(b.id)
+          if (savable.some(i => contributesToArea(b, i, layout))) roundIds.add(b.id)
         }
         break
       }

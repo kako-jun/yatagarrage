@@ -11,6 +11,7 @@ import {
   hitDartPosition,
   isPlayerFrozen,
   planHitDart,
+  remapHitPresentationAcrossLayouts,
   survivalScoreAccrues,
   HIT_CINEMATIC_DURATION_MS,
   HIT_CINEMATIC_SKIP_MIN_MS,
@@ -19,7 +20,9 @@ import {
   HIT_DART_CELL_INSET_PX,
   HIT_DART_LEAD_MS,
   type HitDartBullet,
+  type HitDartPlan,
 } from './hitPresentation'
+import { LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
 
 const crow = areaCenter(4) // (430, 280)
 const RED_SINCE = 10_000
@@ -288,9 +291,16 @@ describe('hitCinematicZoom / hitCinematicCamera (被弾シネマティック: #2
   })
 })
 
-describe('hitCinematicCamera (可視窓基準の一般化: #25 縦向きシネマティック)', () => {
-  // 縦向き 360x640・カメラ中心 260 の窓 (viewportCamera の裏取りと同一):
-  // 左端 91.25、幅 337.5、高さ 600 (縦はクロップなし)
+describe('hitCinematicCamera (一般の窓に対する純粋関数の性質: 現行の呼び出し経路は窓 = レイアウト全体)', () => {
+  // hitCinematicCamera は任意の可視窓 (viewCenter / viewSize) に対する
+  // 純粋関数として検証する。現行の呼び出し経路 (GameScene) は
+  // 窓 = アクティブなレイアウト全体 (layoutViewWindow) を渡すため、
+  // ここで使うオフセットした小さい窓は実プレイには現れない。
+  // なお、この describe 内の 800 / 600 という数値は worldSize 引数の
+  // 省略時既定 (横向きビュー寸法) への依存であり、呼び出し側が
+  // worldSize を明示する縦向きケースは hitCinematicPortrait.test.ts が担う。
+  //
+  // オフセット窓: 中心 260、左端 91.25、幅 337.5、高さ 600 (縦は全域)
   const WIN_CENTER = { x: 260, y: 300 }
   const WIN_SIZE = { x: 337.5, y: 600 }
   const WIN_LEFT = WIN_CENTER.x - WIN_SIZE.x / 2 // 91.25
@@ -420,7 +430,7 @@ describe('hitCinematicCamera (可視窓基準の一般化: #25 縦向きシネ�
     }
   })
 
-  it('zoom = 1 では position のクランプ基準が窓左端になる (縦向き窓・端 focus)', () => {
+  it('zoom = 1 では position のクランプ基準が窓左端になる (オフセット窓・端 focus)', () => {
     // focus が窓より左 → position は窓左端そのもの (画面全体基準なら 0 になる)
     const left = hitCinematicCamera({ x: 0, y: 300 }, 0, WIN_CENTER, WIN_SIZE)
     expect(left.zoom).toBe(1)
@@ -522,5 +532,75 @@ describe('advanceHitCinematic (シネマティックの 1 フレーム進行: #2
 
   it('skipRequested = true なら経過が短くても即座に終了する (経過自体は加算される)', () => {
     expect(advanceHitCinematic(0, 16, true)).toEqual({ elapsedRealMs: 16, finished: true })
+  })
+})
+
+describe('remapHitPresentationAcrossLayouts (レイアウト切替時の被弾演出スナップショット再配置: #28 M1 / TC-L-41〜43)', () => {
+  // 横向き中央エリア中心 (430, 280) は縦向きでは (242, 373.5) に対応する
+  const plan: HitDartPlan = {
+    mode: 'intercept',
+    bulletId: 7,
+    target: { x: 430, y: 280 },
+    deadlineMs: 11_000,
+    startMs: 10_650,
+  }
+
+  it('TC-L-41: ダートのアンカー・目標とシネマティック焦点が、プレイヤーと同じ再配置で新レイアウトへ移る', () => {
+    const result = remapHitPresentationAcrossLayouts(
+      {
+        dartAnchor: { x: 430, y: 280 },
+        dartPlan: plan,
+        cinematicFocus: { x: 430, y: 280 },
+      },
+      LANDSCAPE_LAYOUT,
+      PORTRAIT_LAYOUT,
+    )
+    expect(result.dartAnchor).toEqual({ x: 242, y: 373.5 })
+    expect(result.dartPlan?.target).toEqual({ x: 242, y: 373.5 })
+    expect(result.cinematicFocus).toEqual({ x: 242, y: 373.5 })
+    // 移した焦点で新レイアウトの窓からカメラを計算すると、ズームしても
+    // 焦点 (≒カラス位置) が窓の中心に来る = カラスがズーム先に居る
+    const window = { center: { x: 225, y: 400 }, size: { x: 450, y: 800 } }
+    const cam = hitCinematicCamera(
+      result.cinematicFocus!,
+      1,
+      window.center,
+      window.size,
+      window.size,
+    )
+    expect(window.center.x - cam.x).toBeCloseTo(242 * cam.zoom, 9)
+    expect(window.center.y - cam.y).toBeCloseTo(373.5 * cam.zoom, 9)
+  })
+
+  it('TC-L-42: 計画の target 以外 (mode / bulletId / 開始・締切時刻) は保持され、入力は変更されない', () => {
+    const anchors = {
+      dartAnchor: { x: 430, y: 280 },
+      dartPlan: { ...plan },
+      cinematicFocus: { x: 430, y: 280 },
+    }
+    const result = remapHitPresentationAcrossLayouts(anchors, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    expect(result.dartPlan).toEqual({ ...plan, target: { x: 242, y: 373.5 } })
+    expect(anchors.dartPlan.target).toEqual({ x: 430, y: 280 })
+    expect(anchors.dartAnchor).toEqual({ x: 430, y: 280 })
+  })
+
+  it('TC-L-43: 演出が進行中でない (全て null) 場合は null のまま返り、往復で元の座標に戻る', () => {
+    const empty = remapHitPresentationAcrossLayouts(
+      { dartAnchor: null, dartPlan: null, cinematicFocus: null },
+      LANDSCAPE_LAYOUT,
+      PORTRAIT_LAYOUT,
+    )
+    expect(empty).toEqual({ dartAnchor: null, dartPlan: null, cinematicFocus: null })
+
+    const toPortrait = remapHitPresentationAcrossLayouts(
+      { dartAnchor: { x: 430, y: 280 }, dartPlan: plan, cinematicFocus: { x: 430, y: 280 } },
+      LANDSCAPE_LAYOUT,
+      PORTRAIT_LAYOUT,
+    )
+    const back = remapHitPresentationAcrossLayouts(toPortrait, PORTRAIT_LAYOUT, LANDSCAPE_LAYOUT)
+    expect(back.dartAnchor?.x).toBeCloseTo(430, 9)
+    expect(back.dartAnchor?.y).toBeCloseTo(280, 9)
+    expect(back.dartPlan?.target.x).toBeCloseTo(430, 9)
+    expect(back.cinematicFocus?.y).toBeCloseTo(280, 9)
   })
 })

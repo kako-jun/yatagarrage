@@ -1,3 +1,12 @@
+import { getActiveLayout, type Layout } from '../game/layout'
+
+/**
+ * 横向きレイアウト (layout.ts の LANDSCAPE_LAYOUT) の寸法。
+ * #28 でレイアウト概念を導入した後は、プレイエリア幾何の正本は
+ * Layout 側にあり、これらの定数は横向きレイアウトの値として
+ * LANDSCAPE_LAYOUT と一致する (タイトル等の横向き前提シーンと
+ * 後方互換のために残す)。
+ */
 export const VIEW_WIDTH = 800
 export const VIEW_HEIGHT = 600
 
@@ -108,16 +117,18 @@ export type GameState = {
   newsPriority: { text: string; until: number } | null
 }
 
-export const createInitialGameState = (): GameState => ({
+export const createInitialGameState = (layout: Layout = getActiveLayout()): GameState => ({
   score: 0,
   gameOver: false,
   elapsedMs: 0,
   player: {
     // ゲーム開始時は中央エリア (index 4) の中心から開始する (#25)。
     // x は映像エリアの左右中心 = 中央エリアの中心 x、y はプレイエリアの
-    // 上下中心 = 中央エリアの中心 y (areas.areaCenter(4) と一致する)
-    x: PLAY_AREA_CENTER_X,
-    y: (PLAY_AREA_TOP + PLAY_AREA_BOTTOM) / 2,
+    // 上下中心 = 中央エリアの中心 y (areas.areaCenter(4, layout) と一致する)。
+    // レイアウトはアクティブなものに従う (#28): 縦向きでは縦向き幾何の
+    // 中央エリア中心になる
+    x: layout.playAreaCenterX,
+    y: (layout.playArea.top + layout.playArea.bottom) / 2,
     vx: 0,
     vy: 0,
     radius: 12,
