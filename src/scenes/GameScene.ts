@@ -43,6 +43,7 @@ survivalScoreAccrues,
 HIT_CINEMATIC_DURATION_MS,
 } from '../game/hitPresentation'
 import { playHitSound } from '../game/hitSound'
+import { cinematicViewFromViewport } from '../game/viewportCamera'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
@@ -212,6 +213,14 @@ private nextFizzleCheckAt = 0
 private uiCenterX = NEWS_SUPER_CENTER_X
 /** UI 層ローカル座標での可視領域の右端 x。横向きでは VIEW_WIDTH、縦向きでは可視幅 */
 private uiVisibleRightX = VIEW_WIDTH
+/**
+ * ビューポートカメラの可視窓 (setViewportCamera で毎フレーム受け取る)。
+ * 被弾シネマティックのズームはステージ変換の内側で合成されるため、
+ * focus の寄せ先は画面全体ではなくこの窓の中心でなければならない
+ * (viewportCamera.cinematicViewFromViewport で変換して使う)
+ */
+private viewportCamLeftX: number | null = null
+private viewportLocalCenterX = VIEW_WIDTH / 2
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -341,11 +350,16 @@ if (advanced.finished) {
 this.finishHitCinematic()
 return
 }
+// ズームの寄せ先は画面全体の中心ではなく、ビューポートカメラが
+// 実際に見せている窓の中心 (縦向きでは横クロップされた可視矩形)。
+// 画面全体基準で寄せると、ステージ変換との合成で focus が縦向きの
+// 可視窓の外/端へ押し出され、落ち着いた拡大図でカラスが見えなくなる
+const cineView = cinematicViewFromViewport(this.viewportCamLeftX, this.viewportLocalCenterX)
 const cam = hitCinematicCamera(
 this.hitCinematic.focus,
 this.hitCinematic.elapsedRealMs / HIT_CINEMATIC_DURATION_MS,
-{ x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 },
-{ x: VIEW_WIDTH, y: VIEW_HEIGHT },
+cineView.center,
+cineView.size,
 )
 this.worldLayer.scale.set(cam.zoom)
 this.worldLayer.position.set(cam.x, cam.y)
@@ -435,6 +449,8 @@ return this.state?.player.x ?? PLAY_AREA_CENTER_X
  * 横向き (従来表示) では null を渡し、UI は従来位置に戻る
  */
 setViewportCamera(camLeftX: number | null, localCenterX: number): void {
+this.viewportCamLeftX = camLeftX
+this.viewportLocalCenterX = localCenterX
 this.uiLayer.position.x = camLeftX ?? 0
 // 可視領域の右端 (UI ローカル座標): 縦向きでは中心 = 可視幅 / 2 なので
 // 右端は localCenterX * 2。横向き (camLeftX = null) では画面幅そのもの
