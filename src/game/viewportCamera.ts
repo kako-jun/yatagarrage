@@ -1,4 +1,4 @@
-import { PLAY_AREA_CENTER_X, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
+import { PLAY_AREA_CENTER_X, VIEW_HEIGHT, VIEW_WIDTH, type Vec2 } from '../types/GameState'
 import { clamp } from './collision'
 
 /**
@@ -56,6 +56,38 @@ export function smoothCameraCenterX(
 /** カメラ中心からステージの x オフセット (px) を導く */
 export function stageOffsetX(centerX: number, scale: number, availW: number): number {
   return availW / 2 - centerX * scale
+}
+
+/**
+ * 被弾シネマティックへ渡す「実際に見えている窓」(純粋関数)。
+ *
+ * シネマティックのズーム (worldLayer 変換) はステージ変換の内側で合成
+ * されるため、focus を寄せる先は画面全体の中心ではなく、ビューポート
+ * カメラが実際に見せている窓の中心でなければならない。横向き
+ * (camLeftX = null) では窓 = 画面全体であり、従来のシネマティック引数
+ * (中心 (VIEW_WIDTH/2, VIEW_HEIGHT/2)・大きさ VIEW_WIDTH × VIEW_HEIGHT)
+ * と完全一致する。縦向きでは窓は横クロップされた矩形で、左端が
+ * camLeftX、幅は UI ローカル中心の 2 倍 (可視幅)、高さはワールド高
+ * そのもの (縦はクロップしない)。
+ *
+ * 戻り値は hitPresentation.hitCinematicCamera の viewCenter / viewSize
+ * 引数としてそのまま渡せる形で返す。
+ */
+export function cinematicViewFromViewport(
+  camLeftX: number | null,
+  localCenterX: number,
+): { center: Vec2; size: Vec2 } {
+  if (camLeftX === null) {
+    return {
+      center: { x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 },
+      size: { x: VIEW_WIDTH, y: VIEW_HEIGHT },
+    }
+  }
+  const visibleW = localCenterX * 2
+  return {
+    center: { x: camLeftX + visibleW / 2, y: VIEW_HEIGHT / 2 },
+    size: { x: visibleW, y: VIEW_HEIGHT },
+  }
 }
 
 /**
