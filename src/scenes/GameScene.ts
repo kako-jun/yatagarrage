@@ -138,6 +138,12 @@ const TICKER_SEPARATOR = '　／　'
 const TICKER_SPEED_PX = 72
 const TICKER_LEFT = 120
 
+/** 右上 LIVE バッジの寸法と余白 (px)。可視領域の右端からこの余白で置く */
+const LIVE_BADGE_WIDTH = 166
+const LIVE_BADGE_HEIGHT = 26
+const LIVE_BADGE_TOP = 10
+const LIVE_BADGE_RIGHT_MARGIN = 10
+
 /** 上部スーパーの光学センタリング目標: L 字左帯を除いた映像エリアの左右中心 */
 const NEWS_SUPER_CENTER_X = PLAY_AREA_CENTER_X
 
@@ -175,6 +181,8 @@ private newsInkOffsetCache = new Map<string, number>()
 private newsAppliedOffsets: number[] = []
 private captionBand!: Graphics
 private captionText!: Text
+private liveBadge!: Graphics
+private liveBadgeText!: Text
 private tickerText!: Text
 private tickerCopyWidth = 0
 /** 選択フィードバック: フラッシュ中のエリア index と表示期限 (ms) */
@@ -202,6 +210,8 @@ private microSampleAt = 0
 private nextFizzleCheckAt = 0
 /** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x (UI 層ローカル座標) */
 private uiCenterX = NEWS_SUPER_CENTER_X
+/** UI 層ローカル座標での可視領域の右端 x。横向きでは VIEW_WIDTH、縦向きでは可視幅 */
+private uiVisibleRightX = VIEW_WIDTH
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -426,6 +436,13 @@ return this.state?.player.x ?? PLAY_AREA_CENTER_X
  */
 setViewportCamera(camLeftX: number | null, localCenterX: number): void {
 this.uiLayer.position.x = camLeftX ?? 0
+// 可視領域の右端 (UI ローカル座標): 縦向きでは中心 = 可視幅 / 2 なので
+// 右端は localCenterX * 2。横向き (camLeftX = null) では画面幅そのもの
+const visibleRightX = camLeftX === null ? VIEW_WIDTH : localCenterX * 2
+if (this.uiVisibleRightX !== visibleRightX) {
+this.uiVisibleRightX = visibleRightX
+this.layoutLiveBadge()
+}
 if (this.uiCenterX !== localCenterX) {
 this.uiCenterX = localCenterX
 // 字幕テキストも帯と同じ中心へ追従させる (buildUI 時の初期位置のままでは
@@ -914,21 +931,18 @@ this.captionText.x = this.uiCenterX
 this.captionText.y = PLAY_AREA_BOTTOM - 24
 this.uiLayer.addChild(this.captionText)
 
-// 右上の生中継バッジ
-const bug = new Graphics()
-bug
-.rect(VIEW_WIDTH - 176, 10, 166, 26)
-.fill({ color: 0x000000, alpha: 0.55})
-.stroke({ width: 1, color: COLORS.newsRed})
-this.uiLayer.addChild(bug)
-const bugText = new Text({
+// 右上の生中継バッジ: 可視領域の右端基準で置く (layoutLiveBadge)。
+// ワールド右端 (VIEW_WIDTH) 固定だと、縦向きの横クロップでは
+// バッジが可視領域の外に出てしまう
+this.liveBadge = new Graphics()
+this.uiLayer.addChild(this.liveBadge)
+this.liveBadgeText = new Text({
 text: 'LIVE 花火大会 上空',
 style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 13, fill: 0xffffff, fontWeight: 'bold'},
 })
-bugText.anchor.set(0, 0.5)
-bugText.x = VIEW_WIDTH - 166
-bugText.y = 23
-this.uiLayer.addChild(bugText)
+this.liveBadgeText.anchor.set(0, 0.5)
+this.uiLayer.addChild(this.liveBadgeText)
+this.layoutLiveBadge()
 
 this.scoreText = new Text({
 text: 'スコア: 0',
@@ -945,6 +959,24 @@ style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xbfe3ff},
 this.areaText.x = PLAY_AREA_LEFT + 16
 this.areaText.y = 40
 this.uiLayer.addChild(this.areaText)
+}
+
+/**
+ * 右上 LIVE バッジを可視領域の右端基準で引き直す。
+ * 可視幅がバッジ幅 + 余白より狭い場合は左端に張り付ける (画面外へは出さない)
+ */
+private layoutLiveBadge(): void {
+const x = Math.max(
+0,
+this.uiVisibleRightX - LIVE_BADGE_RIGHT_MARGIN - LIVE_BADGE_WIDTH,
+)
+this.liveBadge.clear()
+this.liveBadge
+.rect(x, LIVE_BADGE_TOP, LIVE_BADGE_WIDTH, LIVE_BADGE_HEIGHT)
+.fill({ color: 0x000000, alpha: 0.55})
+.stroke({ width: 1, color: COLORS.newsRed})
+this.liveBadgeText.x = x + 10
+this.liveBadgeText.y = LIVE_BADGE_TOP + LIVE_BADGE_HEIGHT / 2
 }
 
 /** 字幕帯を現在の UI 中心とテキスト幅で引き直す (幾何は newsCaption の純粋関数) */
