@@ -7,8 +7,10 @@ import {
   hitCinematicCamera,
   hitCinematicCanSkip,
   hitCinematicFinished,
+  hitCinematicFrozenBulletId,
   hitCinematicZoom,
   hitDartPosition,
+  isFrozenBullet,
   isPlayerFrozen,
   planHitDart,
   remapHitPresentationAcrossLayouts,
@@ -602,5 +604,75 @@ describe('remapHitPresentationAcrossLayouts (レイアウト切替時の被弾�
     expect(back.dartAnchor?.y).toBeCloseTo(280, 9)
     expect(back.dartPlan?.target.x).toBeCloseTo(430, 9)
     expect(back.cinematicFocus?.y).toBeCloseTo(280, 9)
+  })
+})
+
+describe('hitCinematicFrozenBulletId (シネマティックの凍結弾決定: #32 / U-01〜U-08)', () => {
+  const plan = (mode: HitDartPlan['mode'], bulletId: number | null): HitDartPlan => ({
+    mode,
+    bulletId,
+    target: { x: crow.x, y: crow.y },
+    deadlineMs: DEADLINE,
+    startMs: DEADLINE - HIT_DART_LEAD_MS,
+  })
+
+  it('U-01 intercept の plan があれば、その bulletId を弾リストが空でもそのまま返す', () => {
+    expect(hitCinematicFrozenBulletId(plan('intercept', 7), [], crow)).toBe(7)
+  })
+
+  it('U-02 clamped の plan があれば、より近い別弾があっても再計算せず plan の bulletId を返す', () => {
+    const closer = bullet(9, crow.x, crow.y)
+    const far = bullet(5, crow.x + 300, crow.y)
+    expect(hitCinematicFrozenBulletId(plan('clamped', 5), [closer, far], crow)).toBe(5)
+  })
+
+  it('U-03 burst の plan (bulletId = null) は、弾が実在しても凍結弾なし (null) になる', () => {
+    expect(
+      hitCinematicFrozenBulletId(plan('burst', null), [bullet(1, crow.x, crow.y)], crow),
+    ).toBeNull()
+  })
+
+  it('U-04 plan が null で弾が 1 発なら、その弾の id を返す', () => {
+    expect(hitCinematicFrozenBulletId(null, [bullet(3, 100, 100)], crow)).toBe(3)
+  })
+
+  it('U-05 plan が null の場合は予測位置ではなく現在位置への最寄りで選ぶ (高速弾の予測先は見ない)', () => {
+    // 高速弾は現在位置では最も近いが、速度方向の予測では遥か遠くへ行く。
+    // planHitDart と違い、ここは現在位置基準であることが仕様
+    const fastNear = bullet(1, crow.x + 50, crow.y, 5000, 0)
+    const slowFar = bullet(2, crow.x + 80, crow.y, 0, 0)
+    expect(hitCinematicFrozenBulletId(null, [slowFar, fastNear], crow)).toBe(1)
+  })
+
+  it('U-06 plan が null で同距離タイの場合は先勝ち (dist < bestDist の厳密小なりで入れ替わらない)', () => {
+    const left = bullet(11, crow.x - 50, crow.y)
+    const right = bullet(12, crow.x + 50, crow.y)
+    expect(hitCinematicFrozenBulletId(null, [left, right], crow)).toBe(11)
+    expect(hitCinematicFrozenBulletId(null, [right, left], crow)).toBe(12)
+  })
+
+  it('U-07 plan が null で弾が 1 発も無ければ null (カラスのみ凍結)', () => {
+    expect(hitCinematicFrozenBulletId(null, [], crow)).toBeNull()
+  })
+
+  it('U-08 plan が null でカラスと同座標の弾 (距離 0) があればその id を返す', () => {
+    const onCrow = bullet(21, crow.x, crow.y)
+    const other = bullet(22, crow.x + 10, crow.y)
+    expect(hitCinematicFrozenBulletId(null, [other, onCrow], crow)).toBe(21)
+  })
+})
+
+describe('isFrozenBullet (凍結弾の id 一致判定: #32 / U-09〜U-10)', () => {
+  it('U-09 frozenBulletId が null のときは、どの id でも凍結しない', () => {
+    for (const id of [0, 1, 42, -1]) {
+      expect(isFrozenBullet(id, null)).toBe(false)
+    }
+  })
+
+  it('U-10 frozenBulletId と id が一致する弾だけが凍結し、±1 の id は凍結しない', () => {
+    expect(isFrozenBullet(7, 7)).toBe(true)
+    expect(isFrozenBullet(6, 7)).toBe(false)
+    expect(isFrozenBullet(8, 7)).toBe(false)
+    expect(isFrozenBullet(7, 8)).toBe(false)
   })
 })
