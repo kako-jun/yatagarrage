@@ -8,10 +8,7 @@
 |---|---|---|
 | `CROW_MOVE_SPEED` | 560 px/s | カラスのエリア間自動移動速度 (`src/scenes/GameScene.ts`) |
 | `CROW_MICRO_SPEED` | 320 px/s | エリア内マイクロ回避の移動速度 |
-| `REPLAN_INTERVAL_MS` | 150 ms | 移動中の経路再評価の間隔 (`src/game/areaControl.ts` の `replanTransit`) |
-| `REPLAN_DANGER_CLEARANCE_PX` | 48 px | 残り経路のクリアランスがこれを下回ると、間隔を待たず即座に再計画する (採用は候補が現在経路より良い場合だけ) |
-| `REPLAN_DANGER_MIN_INTERVAL_MS` | 100 ms | 連続する危険時再計画の最小間隔 (危険の初回検知は即時) |
-| `REPLAN_SCORE_MARGIN` | 24 | 定期再計画で経路を差し替えるために必要なスコア改善幅 (微差では差し替えない) |
+| `REPLAN_*` | — | 移動中の経路再計画は #25 ポイント8 で GameScene から配線除去 (経路は直行のみ)。定数と純粋関数は `areaControl.ts` に残置 |
 | `TRANSIT_THREAT_CLEARANCE_PX` | 96 px | 現在位置・追跡点のクリアランスがこれ未満のときだけ移動中の横オフセットを付ける (`pickTransitOffset`) |
 | `TRANSIT_OFFSET_MAX_PX` | 56 px | 移動中マイクロ回避の横オフセット上限 (各軸)。候補格子もこの定数から導出する |
 | `TRANSIT_OFFSET_HYSTERESIS` | 12 | 移動中オフセットの差し替えに必要なスコア改善幅 (微差では前回オフセットを維持) |
@@ -23,8 +20,22 @@
 | `HOVER_SWAY_X_PERIOD_MS` / `HOVER_SWAY_Y_PERIOD_MS` | 3900 ms / 2700 ms | 待機揺れの周期 (X と Y でずらして単調な楕円運動にしない) |
 | `SELECTION_FLASH_MS` | 500 ms | エリア選択フィードバック (選択エリアの面 + 枠フラッシュ) の表示時間 (`src/scenes/GameScene.ts`) |
 | `player.radius` | 12 px | カラスの半径 (プレイエリア端のクランプに使う) |
+| `HIT_DART_LEAD_MS` | 350 ms | 被弾演出ダートの開始リードタイム (赤グレース終盤、`src/game/hitPresentation.ts`) |
+| `HIT_DART_CELL_INSET_PX` | 16 px | ダート目標の所在セル内クランプの内寄せ量 |
+| `HIT_CINEMATIC_DURATION_MS` | 5000 ms | 被弾シネマティックの長さ (実時間) |
+| `HIT_CINEMATIC_SLOWMO_FACTOR` | 0.12 | シネマティック中のゲーム内時間の倍率 |
+| `HIT_CINEMATIC_ZOOM_MAX` | 2.6 倍 | シネマティックのズーム最大倍率 (ease-out 四次) |
+| `HIT_CINEMATIC_SKIP_MIN_MS` | 1000 ms | シネマティックのスキップが可能になる最小経過 (実時間)。過ぎれば任意入力で即ゲームオーバー画面へ |
+| `HIT_SOUND_DURATION_MS` | 450 ms | WebAudio 合成の被弾音の長さ (`src/game/hitSound.ts`、アセットなし) |
+| `CAMERA_PAN_TAU_MS` | 180 ms | 縦向きカメラパンの追従時定数 (`src/game/viewportCamera.ts`) |
+| `LONG_MOVE_BONUS` | +30 | 長距離移動ボーナス (`src/game/areaControl.ts`)。下記スコア参照 |
+| `LONG_MOVE_MIN_CHEBYSHEV` | 2 マス | 長距離移動の距離定義 (チェビシェフ距離) |
 
 自機の射撃は廃止されたため、連射間隔・自機弾速度・自機弾半径の定数は存在しない。移動はプレイヤーが直接操作せず、選択したエリアへの自動移動のみ。
+
+### スコア
+
+生存 +10/秒、神回避 (赤エピソードを移動で離脱) +50 に加え、長距離移動ボーナス (#25 ポイント7) +30: 出発エリアが選択時点で赤 (危険) で、目的地までチェビシェフ距離 2 マス以上の移動を、目的地へ到達した時点で付与する。チェビシェフ採用の理由: 斜め 2 マスは実距離約 2.8 マスで正当に長距離だが、斜め 1 マス (実距離約 1.4 マス) をマンハッタン距離 >= 2 と誤認しないため。稼ぎ対策は「出発地が赤のときだけ」「到達時のみ」の 2 点で、危険の無い長距離往復・選択の連打・途中引き返しでは一切付かない。クールダウンは設けない (赤エリア滞在自体が被弾リスクのため)。値は神回避 +50 未満に抑え、長距離移動単独が神回避を超えないようにした。表示は神回避と同じ上部ニュースのポップアップ様式。判定は目的地ベースの純粋関数 `evaluateLongMoveBonus` で、経路の形には依存しない (ポイント8の直行化で判定はぶれない)。
 
 ### 被弾判定について
 
