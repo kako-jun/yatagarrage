@@ -11,10 +11,12 @@ areaRect,
 } from '../game/areas'
 import {
 effectiveTransitOffset,
+hoverSwayOffset,
 pickMicroOffset,
 pickTransitOffset,
 planPath,
 replanTransit,
+transitWeaveOffset,
 } from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
 import { clamp} from '../game/collision'
@@ -458,8 +460,12 @@ this.transitOffset,
 )
 }
 const off = effectiveTransitOffset(this.transitOffset, dist)
-const aimX = target.x + off.x
-const aimY = target.y + off.y
+// 蛇行 (#25): 進行方向と直交する横揺れを追跡点へ加え、鳥らしく
+// 弾の近くを縫って進ませる。移動中は被弾判定が無いため実リスクは
+// 増えず、移動速度も変えないので到達タイミングはほぼ従来通り
+const weave = transitWeaveOffset(dx, dy, this.state.elapsedMs, dist)
+const aimX = target.x + off.x + weave.x
+const aimY = target.y + off.y + weave.y
 const adx = aimX - player.x
 const ady = aimY - player.y
 const adist = Math.hypot(adx, ady)
@@ -1275,14 +1281,20 @@ this.state.elapsedMs < this.state.invincibleUntilMs
 : 1
 const flap = Math.sin(elapsedMs * 0.018) * 5
 const haloPulse = 1 + 0.07 * Math.sin(elapsedMs * 0.004)
+// 待機揺れ (#25): 描画位置だけをわずかに揺らす。論理位置 (player.x/y)
+// には加えないため、エリア判定が揺れで隣セルに誤認されることはない。
+// 移動中も同じ揺れが乗り、ホバリング感が途切れない
+const sway = hoverSwayOffset(elapsedMs)
+const cx = player.x + sway.x
+const cy = player.y + sway.y
 // ハロー (背後の柔らかい光。明るい背景でも暗い背景でも自機の居場所を作る)
-g.circle(player.x, player.y, 27 * haloPulse).fill({ color: COLORS.player, alpha: 0.07 * blink})
-g.circle(player.x, player.y, 18 * haloPulse).fill({ color: COLORS.player, alpha: 0.1 * blink})
+g.circle(cx, cy, 27 * haloPulse).fill({ color: COLORS.player, alpha: 0.07 * blink})
+g.circle(cx, cy, 18 * haloPulse).fill({ color: COLORS.player, alpha: 0.1 * blink})
 // 影 (見下ろし視点の高度感。v8 で少し濃く・大きくして接地を強める)
-g.ellipse(player.x, player.y + 20, 17, 6.5).fill({ color: 0x000000, alpha: 0.45 * blink})
+g.ellipse(cx, cy + 20, 17, 6.5).fill({ color: 0x000000, alpha: 0.45 * blink})
 // 足元の脈動リング (影の縁を光らせる程度の、控えめな鼓動)
 const ringPulse = 0.38 + 0.18 * Math.sin(elapsedMs * 0.005)
-g.ellipse(player.x, player.y + 20, 19, 7.5).stroke({
+g.ellipse(cx, cy + 20, 19, 7.5).stroke({
 width: 1.6,
 color: COLORS.player,
 alpha: ringPulse * blink,
@@ -1290,40 +1302,40 @@ alpha: ringPulse * blink,
 const wingStroke = { width: 1.6, color: 0xbfefff, alpha: 0.85 * blink }
 // 翼 (塗り + 明るいリム)
 const leftWing = [
-player.x - 4,
-player.y - 2,
-player.x - 24,
-player.y - 8 - flap,
-player.x - 20,
-player.y + 8,
+cx - 4,
+cy - 2,
+cx - 24,
+cy - 8 - flap,
+cx - 20,
+cy + 8,
 ]
 const rightWing = [
-player.x + 4,
-player.y - 2,
-player.x + 24,
-player.y - 8 - flap,
-player.x + 20,
-player.y + 8,
+cx + 4,
+cy - 2,
+cx + 24,
+cy - 8 - flap,
+cx + 20,
+cy + 8,
 ]
 g.poly(leftWing).fill({ color: 0x1a2030, alpha: blink})
 g.poly(leftWing).stroke(wingStroke)
 g.poly(rightWing).fill({ color: 0x1a2030, alpha: blink})
 g.poly(rightWing).stroke(wingStroke)
 // 尾羽 (三本足ならぬ三枚尾: 八咫烏らしさ)
-const tail = [player.x - 5, player.y + 8, player.x, player.y + 20, player.x + 5, player.y + 8]
+const tail = [cx - 5, cy + 8, cx, cy + 20, cx + 5, cy + 8]
 g.poly(tail).fill({ color: 0x1a2030, alpha: blink})
 g.poly(tail).stroke(wingStroke)
 // 体と頭
-g.circle(player.x, player.y, 10).fill({ color: 0x252c40, alpha: blink})
-g.circle(player.x, player.y - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
+g.circle(cx, cy, 10).fill({ color: 0x252c40, alpha: blink})
+g.circle(cx, cy - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
 // 嘴
-g.poly([player.x - 2.5, player.y - 11, player.x + 2.5, player.y - 11, player.x, player.y - 17]).fill(
+g.poly([cx - 2.5, cy - 11, cx + 2.5, cy - 11, cx, cy - 17]).fill(
 { color: 0xffc933, alpha: blink},
 )
 // 中心の白点と縁取り: 体の輪郭は明るいリムで強く縁取る (v8)
-g.circle(player.x, player.y, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
-g.circle(player.x, player.y - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
-g.circle(player.x, player.y + 1, 3).fill({ color: 0xffffff, alpha: blink})
+g.circle(cx, cy, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
+g.circle(cx, cy - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
+g.circle(cx, cy + 1, 3).fill({ color: 0xffffff, alpha: blink})
 }
 
 /** 花火玉: 光晕 + 回転する星形の導火 + 芯 */

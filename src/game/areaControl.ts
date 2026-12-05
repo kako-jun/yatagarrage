@@ -307,6 +307,66 @@ export function effectiveTransitOffset(offset: Vec2, waypointDistPx: number): Ve
 }
 
 /**
+ * 蛇行移動の横揺れの最大振幅 (px)。移動方向と直交する向きにだけ付ける。
+ * 追跡点へ付ける演出専用のオフセットで、移動中は被弾判定自体が無い
+ * (#25) ため実リスクは生まない。弾の近くを目に見えて掠めて通る
+ * 「ギリギリ回避」の感覚を作るのが目的
+ */
+export const WEAVE_AMPLITUDE_PX = 18
+/** 蛇行の周期 (ms)。移動速度 560px/s では波長は約 258px になる */
+export const WEAVE_PERIOD_MS = 460
+/**
+ * ウェイポイントまでこの距離 (px) を切ったら蛇行を線形に弱めて 0 にする。
+ * 終点付近で横揺れに引かれて周回・震えを起こさないため
+ * (effectiveTransitOffset のカットオフと同じ考え方)
+ */
+export const WEAVE_FADE_DISTANCE_PX = 140
+
+/**
+ * 蛇行移動: 進行方向 (dirX, dirY) と直交する向きの横揺れオフセットを返す。
+ * 時刻ベースの正弦波なので経路や乱数に依存せず決定的。到達タイミングへの
+ * 影響は、追跡点が横に最大 WEAVE_AMPLITUDE_PX ずれる分だけ進路が
+ * わずかに蛇行する程度で、移動速度そのものは変えないため数 % 以内に収まる
+ * (赤 2 つの時間差に飛び込む予測可能性を壊さない)。
+ */
+export function transitWeaveOffset(
+  dirX: number,
+  dirY: number,
+  elapsedMs: number,
+  waypointDistPx: number,
+): Vec2 {
+  const len = Math.hypot(dirX, dirY)
+  if (len === 0 || waypointDistPx <= 0) return { x: 0, y: 0 }
+  const fade = Math.min(1, waypointDistPx / WEAVE_FADE_DISTANCE_PX)
+  const sway =
+    WEAVE_AMPLITUDE_PX * Math.sin((elapsedMs * 2 * Math.PI) / WEAVE_PERIOD_MS) * fade
+  // 進行方向の右手側を正とする直交ベクトル
+  return { x: (-dirY / len) * sway, y: (dirX / len) * sway }
+}
+
+/** 待機揺れ (ホバリング) の X 方向の振幅 (px)。描画専用 */
+export const HOVER_SWAY_X_PX = 3
+/** 待機揺れの Y 方向の振幅 (px)。描画専用 */
+export const HOVER_SWAY_Y_PX = 2.5
+/** 待機揺れの X 方向の周期 (ms)。Y とずらして単調な楕円運動にしない */
+export const HOVER_SWAY_X_PERIOD_MS = 3900
+/** 待機揺れの Y 方向の周期 (ms) */
+export const HOVER_SWAY_Y_PERIOD_MS = 2700
+
+/**
+ * 待機揺れ: 静止中もカラスが常にわずかに揺らぐための描画オフセット。
+ * 論理位置には一切加えないため、エリア判定 (areaFromPoint による所在
+ * セル) が揺れで隣セルに誤認されることはない。振幅はマイクロ回避の
+ * 移動 (数十 px) より十分小さく、合成してもジッターにはならない
+ */
+export function hoverSwayOffset(elapsedMs: number): Vec2 {
+  return {
+    x: HOVER_SWAY_X_PX * Math.sin((elapsedMs * 2 * Math.PI) / HOVER_SWAY_X_PERIOD_MS),
+    y: HOVER_SWAY_Y_PX * Math.sin((elapsedMs * 2 * Math.PI) / HOVER_SWAY_Y_PERIOD_MS),
+  }
+}
+
+/**
  * エリア内マイクロ回避: エリア中心付近の候補点のうち、弾道から最も
  * 遠いオフセット (中心からの相対 px) を返す。
  */
