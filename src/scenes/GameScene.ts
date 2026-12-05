@@ -67,6 +67,7 @@ FIZZLE_HORIZON_MS,
 FIZZLE_SHORT_HORIZON_MS,
 SpawnGuard,
 } from '../game/spawnGuard'
+import { PixelFireworkLayer, type PixelRenderer } from '../game/PixelFireworkLayer'
 import { TrailLayer} from '../game/Trail'
 import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
@@ -175,9 +176,18 @@ private layout: Layout = getActiveLayout()
 private worldLayer = new Container()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
-private trailLayer = new TrailLayer()
+/** プレイヤー (id 0) のトレイルは分離し、ドット化せず鮮明に保つ (#32) */
+private trailLayer = new TrailLayer(0)
 private fizzleLayer = new FizzleEffectLayer()
-private entityGraphics = new Graphics()
+/**
+ * 花火・弾のドット化レイヤー (#32)。トレイル (敵・敵弾)・花火 Graphics・
+ * fizzle を content に集め、低解像度 RT 経由で背景と同じ粒度に揃える
+ */
+private pixelLayer = new PixelFireworkLayer(getActiveLayout())
+/** 花火の殻と敵弾専用 Graphics (ドット化レイヤー内) */
+private fireworkGraphics = new Graphics()
+/** カラス専用 Graphics (ドット化対象外。鮮明なまま最前面に描く) */
+private crowGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
@@ -258,10 +268,18 @@ this.addChild(this.worldLayer)
 this.worldLayer.addChild(this.background.container)
 this.worldLayer.addChild(this.playLayer)
 this.playLayer.addChild(this.gridGraphics)
-this.playLayer.addChild(this.trailLayer.container)
+// ドット化レイヤー (#32): 中身 (敵・敵弾トレイル + 花火 + fizzle) は
+// pixelLayer.content へ集め、表示は低解像度 RT 経由の Sprite になる。
+// カラスとプレイヤーのトレイルは対象外としてレイヤーの上に鮮明に描く
+// (従来はカラスが弾の下だったが、「カラスを絶対に見失わない」設計
+// 優先で最前面に置く)
+this.pixelLayer.content.addChild(this.trailLayer.container)
+this.pixelLayer.content.addChild(this.fireworkGraphics)
+this.pixelLayer.content.addChild(this.fizzleLayer.container)
+this.playLayer.addChild(this.pixelLayer.container)
 this.playLayer.addChild(this.gravity.container)
-this.playLayer.addChild(this.entityGraphics)
-this.playLayer.addChild(this.fizzleLayer.container)
+this.playLayer.addChild(this.trailLayer.splitContainer)
+this.playLayer.addChild(this.crowGraphics)
 
 this.buildUI()
 this.addChild(this.uiLayer)
@@ -347,7 +365,8 @@ this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
 this.fizzleLayer.clear()
-this.entityGraphics.clear()
+this.fireworkGraphics.clear()
+this.crowGraphics.clear()
 this.updateUI()
 // 開始直後は「何が出現したか」をニュースとして短く出す
 this.setNews('八咫烏\n会場上空に出現', 3500)
@@ -509,6 +528,8 @@ this.input.setViewSize(layout.viewWidth, layout.viewHeight)
 this.uiCenterX = layout.playAreaCenterX
 this.uiVisibleRightX = layout.viewWidth
 this.background.setLayout(layout)
+// ドット化レイヤー (#32) も新しいビュー寸法で RT を作り直す (粒度は不変)
+this.pixelLayer.setLayout(layout)
 // 重力は中心と公転半径スケールを一緒に移す (#28 Q1): 縦向きでも
 // 全源がプレイエリア内に収まるよう半径を幅比率でスケールする
 this.gravity.setCenterAndOrbitScale(layout.viewCenter, gravityOrbitRadiusScale(layout))
@@ -1692,11 +1713,15 @@ this.fizzleLayer.update(state.elapsedMs)
 // 固定し、描画が全フレーム完全同一になるようにする
 const phaseMs = this.hitCinematic?.frozenPhaseMs ?? state.elapsedMs
 
-const g = this.entityGraphics
-g.clear()
+// カラスはドット化対象外の専用 Graphics へ鮮明に描く (#32)
+const crowG = this.crowGraphics
+crowG.clear()
 if (player.alive || this.hitCinematic !== null) {
-this.drawCrow(g, phaseMs)
+this.drawCrow(crowG, phaseMs)
 }
+// 花火の殻・敵弾はドット化レイヤー内の Graphics へ描く (#32)
+const g = this.fireworkGraphics
+g.clear()
 for (const enemy of state.enemies) {
 this.drawFireworkShell(g, enemy, state.elapsedMs)
 }
@@ -1709,6 +1734,17 @@ isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
 : state.elapsedMs
 drawFireworkBullet(g, bullet, bulletPhaseMs)
 }
+// ドット化レイヤーを低解像度 RT へ描き直す (#32)。renderer 未接続時は
+// content が直接表示されているため何もしない
+this.pixelLayer.update()
+}
+
+/**
+ * ドット化レイヤー (#32) へ renderer を接続する。main.ts が
+ * Application 生成後に 1 回だけ呼ぶ
+ */
+attachRenderer(renderer: PixelRenderer): void {
+this.pixelLayer.attachRenderer(renderer)
 }
 
 /**

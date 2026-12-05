@@ -10,13 +10,26 @@ export type TrailPoint = {
 
 export class TrailLayer {
   readonly container = new Container()
+  /**
+   * 分離表示用コンテナ (#32)。splitId で指定した id のトレイルだけを
+   * こちらへ描く。GameScene ではプレイヤー (id 0) のトレイルを分離し、
+   * 敵・敵弾のトレイル (ドット化レイヤー入り) と別に鮮明なまま表示する。
+   * splitId 未指定 (DebugScene 等) では常に空で、従来挙動と同一
+   */
+  readonly splitContainer = new Container()
   private graphics = new Graphics()
+  private splitGraphics = new Graphics()
+  private readonly splitId: number | null
   private readonly trails = new Map<number, TrailPoint[]>()
   private readonly maxLength = 10
   private readonly decay = 0.1
 
-  constructor() {
+  constructor(splitId: number | null = null) {
+    this.splitId = splitId
     this.container.addChild(this.graphics)
+    if (splitId !== null) {
+      this.splitContainer.addChild(this.splitGraphics)
+    }
   }
 
   add(id: number, x: number, y: number, color: number, radius = 3): void {
@@ -45,11 +58,14 @@ export class TrailLayer {
   clear(): void {
     this.trails.clear()
     this.graphics.clear()
+    this.splitGraphics.clear()
   }
 
   update(): void {
     this.graphics.clear()
-    for (const trail of this.trails.values()) {
+    this.splitGraphics.clear()
+    for (const [id, trail] of this.trails) {
+      const target = id === this.splitId ? this.splitGraphics : this.graphics
       for (let i = trail.length - 1; i >= 0; i--) {
         const point = trail[i]
         point.alpha -= this.decay
@@ -57,7 +73,7 @@ export class TrailLayer {
           trail.splice(i, 1)
           continue
         }
-        this.graphics.circle(point.x, point.y, point.radius).fill({
+        target.circle(point.x, point.y, point.radius).fill({
           color: point.color,
           alpha: point.alpha * 0.5,
         })
