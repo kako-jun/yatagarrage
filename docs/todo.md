@@ -31,7 +31,7 @@
 
 ## コード品質
 
-- [x] Vitest によるユニットテスト整備 — 273 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/spawnGuard`, `game/bulletBehaviors`, `game/bulletVisual`, `game/collision`, `game/inkMeasure`, `lib/visit-counter`)
+- [x] Vitest によるユニットテスト整備 — 306 件 green (`patterns/helpers`, `patterns/definitions`, `types/GameState`, `game/GravityField`, `game/Input`, `game/areas`, `game/areaControl`, `game/danger`, `game/spawnGuard`, `game/bulletBehaviors`, `game/bulletVisual`, `game/fizzleEffect`, `game/collision`, `game/inkMeasure`, `lib/visit-counter`)
 - [x] `firePattern` の switch 分割 — `src/game/patterns/` に `types.ts` / `helpers.ts` / `definitions.ts` / `index.ts` で展開
 - [ ] セーフティネット配線の統合テスト — `updateSafetyNet` を `updateDanger` より前に呼ぶ順序、`applyFizzle` のトレイル除去、`spawnEnemy` の再抽選配線は現テストで未カバー (GameScene は AerialBackground が実 Canvas を要するため happy-dom で生成不可。配線の切り出し or Canvas スタブで対応)。Issue #22 で追跡
 - [ ] ゲームバランス定数を `src/constants/balance.ts` 等に集約
