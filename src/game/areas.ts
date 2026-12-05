@@ -73,15 +73,22 @@ export function indexFromNumber(num: number): number {
   return row * AREA_COLS + col
 }
 
-/** 座標 → エリア index (プレイエリア外は端にクランプ) */
+/**
+ * 座標 → エリア index (プレイエリア外は端にクランプ、全域関数)。
+ * 非有限の x/y (NaN / ±Infinity) はプレイエリアの原点側 (left / top)
+ * として扱い、兄弟関数 (areaRect 等) の「非有限→既定値」方針と同様に
+ * 常に 0..8 の有効な index を返す (既定は左上 = index 0)
+ */
 export function areaFromPoint(x: number, y: number, layout: Layout = getActiveLayout()): number {
+  const safeX = Number.isFinite(x) ? x : layout.playArea.left
+  const safeY = Number.isFinite(y) ? y : layout.playArea.top
   const col = Math.min(
     AREA_COLS - 1,
-    Math.max(0, Math.floor((x - layout.playArea.left) / areaWidth(layout))),
+    Math.max(0, Math.floor((safeX - layout.playArea.left) / areaWidth(layout))),
   )
   const row = Math.min(
     AREA_ROWS - 1,
-    Math.max(0, Math.floor((y - layout.playArea.top) / areaHeight(layout))),
+    Math.max(0, Math.floor((safeY - layout.playArea.top) / areaHeight(layout))),
   )
   return row * AREA_COLS + col
 }
