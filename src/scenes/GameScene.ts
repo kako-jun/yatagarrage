@@ -60,6 +60,7 @@ import { captionBandRect } from '../game/newsCaption'
 import {
 ENEMY_SPAWN_MAX_ATTEMPTS,
 FIZZLE_CHECK_INTERVAL_MS,
+FIZZLE_HORIZON_MS,
 FIZZLE_SHORT_HORIZON_MS,
 SpawnGuard,
 } from '../game/spawnGuard'
@@ -806,6 +807,7 @@ state.enemies,
 state.player,
 state.elapsedMs,
 FIZZLE_SHORT_HORIZON_MS,
+this.layout,
 ),
 )
 // 長期ネット: 一定間隔で FIZZLE_HORIZON_MS 先まで見る
@@ -817,6 +819,8 @@ state.enemyBullets,
 state.enemies,
 state.player,
 state.elapsedMs,
+FIZZLE_HORIZON_MS,
+this.layout,
 ),
 )
 }
@@ -1433,7 +1437,7 @@ for (let attempt = 0; attempt < ENEMY_SPAWN_MAX_ATTEMPTS; attempt++) {
 const spawnArea = this.layout.playArea
 const candidateX =
 spawnArea.left + 50 + this.rng() * (spawnArea.right - spawnArea.left - 100)
-if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies)) {
+if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout)) {
 x = candidateX
 break
 }
@@ -1544,6 +1548,7 @@ this.state.enemyBullets,
 this.state.enemies,
 this.state.player,
 this.state.elapsedMs,
+this.layout,
 )
 ) {
 return null
