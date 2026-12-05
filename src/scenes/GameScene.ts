@@ -32,11 +32,13 @@ import {
 hitDartPosition,
 planHitDart,
 type HitDartPlan,
+advanceHitCinematic,
+cinematicGameDeltaMs,
 hitCinematicCamera,
 hitCinematicCanSkip,
-hitCinematicFinished,
+isPlayerFrozen,
+survivalScoreAccrues,
 HIT_CINEMATIC_DURATION_MS,
-HIT_CINEMATIC_SLOWMO_FACTOR,
 } from '../game/hitPresentation'
 import { playHitSound } from '../game/hitSound'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
@@ -317,8 +319,13 @@ if (this.state.gameOver) return
 // ゲーム内時間はスローモーション倍率で進める。終了 (またはスキップ)
 // で初めてゲームオーバーにする。判定は既に確定済みで、ここは演出のみ
 if (this.hitCinematic !== null) {
-this.hitCinematic.elapsedRealMs += realDeltaMs
-if (this.hitCinematic.skipRequested || hitCinematicFinished(this.hitCinematic.elapsedRealMs)) {
+const advanced = advanceHitCinematic(
+this.hitCinematic.elapsedRealMs,
+realDeltaMs,
+this.hitCinematic.skipRequested,
+)
+this.hitCinematic.elapsedRealMs = advanced.elapsedRealMs
+if (advanced.finished) {
 this.finishHitCinematic()
 return
 }
@@ -331,8 +338,7 @@ this.hitCinematic.elapsedRealMs / HIT_CINEMATIC_DURATION_MS,
 this.worldLayer.scale.set(cam.zoom)
 this.worldLayer.position.set(cam.x, cam.y)
 }
-const deltaMs =
-this.hitCinematic !== null ? realDeltaMs * HIT_CINEMATIC_SLOWMO_FACTOR : realDeltaMs
+const deltaMs = cinematicGameDeltaMs(realDeltaMs, this.hitCinematic !== null)
 
 this.state.elapsedMs += deltaMs
 
@@ -541,6 +547,11 @@ this.selectionFlashUntil = this.state.elapsedMs + SELECTION_FLASH_MS
 
 private updatePlayerMovement(deltaMs: number): void {
 if (!this.state) return
+// 被弾確定後・シネマティック中はカラスの位置と速度を凍結する。
+// 経路が空のためエリア内マイクロ回避ブランチに入り、接触点
+// (シネマティックの focus) からカラスが離れていくのを防ぐ。
+// 速度の書き戻しも含め、死後は player.x/y/vx/vy を一切変えない
+if (isPlayerFrozen(this.state.player.alive, this.hitCinematic !== null)) return
 const dt = deltaMs / 1000
 const player = this.state.player
 const startX = player.x
@@ -779,6 +790,8 @@ this.hitDartPlan = { ...planned, startMs: this.hitDartPlan.startMs }
 
 private updateSurvivalScore(): void {
 if (!this.state) return
+// 判定確定後は生存スコアを加算しない (位置凍結と同じゲーティング原則)
+if (!survivalScoreAccrues(this.state.player.alive, this.hitCinematic !== null)) return
 while (this.state.elapsedMs >= this.state.nextScoreAt) {
 this.state.score += SCORE_PER_SECOND
 this.state.nextScoreAt += 1000

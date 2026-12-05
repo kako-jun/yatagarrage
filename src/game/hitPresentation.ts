@@ -222,3 +222,54 @@ export function hitCinematicCanSkip(elapsedRealMs: number): boolean {
 export function hitCinematicFinished(elapsedRealMs: number): boolean {
   return elapsedRealMs >= HIT_CINEMATIC_DURATION_MS
 }
+
+/**
+ * プレイヤー位置・速度の凍結条件 (純粋関数)。
+ *
+ * 被弾が確定した (playerAlive = false) 後、またはシネマティック中は、
+ * カラスの論理位置 (player.x/y) と速度 (player.vx/vy) を一切変えない。
+ * シネマティックのカメラは開始時点の接触点 (focus) をスナップショット
+ * としてズームするため、死後にマイクロ回避等で位置が動くとズームの
+ * 絵が崩れ、縦向きでは main.ts のカメラ追従 (player.x 基準) もずれる。
+ * 弾・敵・背景のスローモーション継続はこの凍結の対象外 (演出として
+ * 動き続けるのが仕様)。
+ */
+export function isPlayerFrozen(playerAlive: boolean, cinematicActive: boolean): boolean {
+  return !playerAlive || cinematicActive
+}
+
+/**
+ * 生存スコアの加算条件 (純粋関数)。判定が確定した後は加算しない
+ * (isPlayerFrozen と同じゲーティング原則: 凍結中は加算しない)。
+ */
+export function survivalScoreAccrues(playerAlive: boolean, cinematicActive: boolean): boolean {
+  return !isPlayerFrozen(playerAlive, cinematicActive)
+}
+
+/** シネマティック中のゲーム内時間への換算 (純粋関数)。通常時は等倍 */
+export function cinematicGameDeltaMs(realDeltaMs: number, cinematicActive: boolean): number {
+  return cinematicActive ? realDeltaMs * HIT_CINEMATIC_SLOWMO_FACTOR : realDeltaMs
+}
+
+export type HitCinematicAdvance = {
+  /** 進行後の実時間経過 (ms) */
+  elapsedRealMs: number
+  /** この進行でシネマティックが終了するか (時間到達またはスキップ要求) */
+  finished: boolean
+}
+
+/**
+ * シネマティックの 1 フレーム分の進行 (純粋関数)。
+ * 実時間経過を realDeltaMs (負値は 0 として扱う) だけ進め、終了条件
+ * (skipRequested、または経過が HIT_CINEMATIC_DURATION_MS に到達) を
+ * 判定する。スキップ要求そのものの可否 (最小時間) は hitCinematicCanSkip
+ * が担い、呼び出し側が skipRequested を立てる前に確認する。
+ */
+export function advanceHitCinematic(
+  elapsedRealMs: number,
+  realDeltaMs: number,
+  skipRequested: boolean,
+): HitCinematicAdvance {
+  const next = elapsedRealMs + Math.max(0, realDeltaMs)
+  return { elapsedRealMs: next, finished: skipRequested || hitCinematicFinished(next) }
+}
