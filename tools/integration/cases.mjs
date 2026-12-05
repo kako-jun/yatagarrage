@@ -866,7 +866,7 @@ export async function runIntegrationCases({ driver, server, check }) {
   snapshot = await driver.snapshot()
   const m1FrozenConfirmed = snapshot.hitCinematicFrozenBulletId === m1FrozenId
   const m1OtherIds = new Map()
-  for (const area of EIGHT_AREAS) {
+  for (const area of [0, 1, 2, 3, 5, 6, 7, 8]) {
     const center = areaCenter(area)
     const pair = []
     pair.push(await driver.injectBulletDirect({ x: center.x, y: center.y, ...STATIC }))
