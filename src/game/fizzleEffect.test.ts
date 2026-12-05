@@ -422,7 +422,7 @@ describe('FizzleEffectLayer 異常系 (現行挙動の特性化を含む) (FZ-26
   })
 })
 
-describe('FizzleEffectLayer 上限到達時の内訳と他モジュールへの非干渉 (FZ-31 / FZ-32)', () => {
+describe('FizzleEffectLayer 上限到達時の内訳と他モジュールへの非干渉 (FZ-31..FZ-37)', () => {
   it('FZ-31: 24件到達後に spawn された件だけが描画から落ち、先行24件は全件描画される', () => {
     const layer = new FizzleEffectLayer()
     spawnDistinct(layer, FIZZLE_MAX_ACTIVE, 1000)
@@ -493,5 +493,37 @@ describe('FizzleEffectLayer 上限到達時の内訳と他モジュールへの�
     expect(rings).toHaveLength(1)
     expect(rings[0][0]).toBeCloseTo(430, 9)
     expect(rings[0][1]).toBeCloseTo(280, 9)
+  })
+
+  it('FZ-35: remapAcrossLayouts 後も色 (fill／stroke) が保持される (#28 N3)', () => {
+    const layer = new FizzleEffectLayer()
+    layer.spawn(430, 280, 0x12ab34, 4, 1, 1000)
+    layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    layer.update(1000)
+    expect(fillArgs()).toHaveLength(FIZZLE_SPARK_COUNT)
+    for (const arg of fillArgs()) expect(arg.color).toBe(0x12ab34)
+    expect(strokeArgs()).toHaveLength(1)
+    expect(strokeArgs()[0].color).toBe(0x12ab34)
+  })
+
+  it('FZ-36: remapAcrossLayouts 後も大きさが保持される (size 由来の輪半径) (#28 N3)', () => {
+    const layer = new FizzleEffectLayer()
+    layer.spawn(430, 280, 0xff0000, 4, 1, 1000)
+    layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    layer.update(1000)
+    // progress=0 の輪半径は min(5, size) = 4 のまま
+    expect(ringCalls()[0][2]).toBeCloseTo(4, 10)
+  })
+
+  it('FZ-37: remapAcrossLayouts 後も開始時刻が保持され、フェードが元の開始時刻から継続する (#28 N3)', () => {
+    const layer = new FizzleEffectLayer()
+    layer.spawn(430, 280, 0xff0000, 4, 1, 1000)
+    layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    // 開始から 150ms 後 (progress=0.5) の update: 開始時刻が保持されていれば
+    // fill の alpha は 0.85 * (1 - 0.5) = 0.425 になる
+    layer.update(1150)
+    expect(circleSpy).toHaveBeenCalledTimes(6)
+    for (const arg of fillArgs()) expect(arg.alpha).toBeCloseTo(0.425, 10)
+    expect(strokeArgs()[0].alpha).toBeCloseTo(0.25, 10)
   })
 })
