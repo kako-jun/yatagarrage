@@ -93,16 +93,20 @@ export async function runIntegrationCases({ driver, server, check }) {
   // 時点で、不発直後に見えていた seed が消えているかも同時に観測する
   let minStaysSafe = true
   let seedsGoneAfterLifetime = false
+  let seedsAtLifetimeFrame = null
   for (let frame = 1; frame <= 30; frame++) {
     await driver.step(1)
     snapshot = await driver.snapshot()
     if (Math.min(...snapshot.dangerScores) >= 2.2) minStaysSafe = false
-    if (frame === 19) seedsGoneAfterLifetime = snapshot.fizzleSeeds.length === 0
+    if (frame === 19) {
+      seedsGoneAfterLifetime = snapshot.fizzleSeeds.length === 0
+      seedsAtLifetimeFrame = snapshot.fizzleSeeds
+    }
   }
   check(
     'INT-14 fizzleSeeds の寿命: 不発直後は見え、300ms 超で消える',
     firstRun.fizzledAreas.length > 0 && seedsGoneAfterLifetime,
-    `seeds after ~317ms = ${JSON.stringify(snapshot.fizzleSeeds)}`,
+    `seeds after ~317ms = ${JSON.stringify(seedsAtLifetimeFrame)}`,
   )
   check(
     'INT-03 安全保証の持続: 不発後 30 フレーム毎フレーム安全なエリアが残る',
