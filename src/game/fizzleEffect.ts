@@ -1,4 +1,6 @@
 import { Container, Graphics } from 'pixi.js'
+import { remapPointAcrossLayouts } from './areas'
+import type { Layout } from './layout'
 
 /**
  * 不発フィードバック (描画専用)。
@@ -50,6 +52,22 @@ export class FizzleEffectLayer {
   clear(): void {
     this.effects = []
     this.graphics.clear()
+  }
+
+  /**
+   * レイアウト切替時の座標再配置 (#28 N1)。エフェクトは発生時の x/y を
+   * 保持するため、切替を跨ぐと旧座標に火花が残る。寿命は最大 300ms と
+   * 短いが、被弾演出スナップショットを移す方針 (#28 M1) と揃え、
+   * アクティブなエフェクトの座標も remapPointAcrossLayouts (所在エリアと
+   * セル内相対位置を保つ再配置) で新レイアウトへ移す。色・大きさ・
+   * 開始時刻はレイアウトに依らないため保持する
+   */
+  remapAcrossLayouts(from: Layout, to: Layout): void {
+    for (const effect of this.effects) {
+      const pos = remapPointAcrossLayouts({ x: effect.x, y: effect.y }, from, to)
+      effect.x = pos.x
+      effect.y = pos.y
+    }
   }
 
   /** 登録中の不発フィードバックの seed (= 不発になった弾の id) 一覧 (統合テストの観測用) */

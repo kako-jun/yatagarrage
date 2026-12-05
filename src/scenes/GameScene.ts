@@ -455,7 +455,8 @@ skipRequested: false,
  *   (選択エリア) への経路を新幾何で組み直す
  * - 進行中の被弾演出が保持する座標スナップショット (ダートの
  *   アンカー・目標、シネマティックのズーム焦点) も同じ再配置で
- *   新レイアウトへ移す (remapHitPresentationAcrossLayouts、#28 M1)
+ *   新レイアウトへ移す (remapHitPresentationAcrossLayouts、#28 M1)。
+ *   不発フィードバックの座標も同じ方針で移す (#28 N1)
  * - 弾・敵の座標は移さない: プレイエリア外へ出たものは通常の
  *   カリングで消え、危険度は新幾何で正直に再計算される
  *
@@ -488,6 +489,9 @@ this.background.setLayout(layout)
 // 重力は中心と公転半径スケールを一緒に移す (#28 Q1): 縦向きでも
 // 全源がプレイエリア内に収まるよう半径を幅比率でスケールする
 this.gravity.setCenterAndOrbitScale(layout.viewCenter, gravityOrbitRadiusScale(layout))
+// 不発フィードバックの座標も新レイアウトへ移す (#28 N1)。寿命は最大
+// 300ms と短いが、座標スナップショットは移す方針 (M1) と揃える
+this.fizzleLayer.remapAcrossLayouts(prev, layout)
 this.buildUI()
 // スーパーと字幕は新しい中心で引き直す (次フレームの更新で再描画される)
 this.newsShown = ''

@@ -7,6 +7,7 @@ import {
   FizzleEffectLayer,
 } from './fizzleEffect'
 import { DANGER_THRESHOLD, WARNING_THRESHOLD } from './danger'
+import { LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
 import {
   FIZZLE_HORIZON_MS,
   FIZZLE_MARGIN,
@@ -464,5 +465,33 @@ describe('FizzleEffectLayer 上限到達時の内訳と他モジュールへの�
       FIZZLE_MAX_ACTIVE,
       FIZZLE_SPARK_COUNT,
     }).toEqual(before)
+  })
+
+  it('FZ-33: remapAcrossLayouts でエフェクトの座標が新レイアウトへ移る (#28 N1)', () => {
+    const layer = new FizzleEffectLayer()
+    // 横向きの中央エリア中心 (430, 280) に発生させ、縦向きへ移す。
+    // 中央セルの中心は縦向きでは (242, 373.5) になる
+    layer.spawn(430, 280, 0xff0000, 4, 1, 1000)
+    layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    layer.update(1000)
+    const rings = ringCalls()
+    expect(rings).toHaveLength(1)
+    expect(rings[0][0]).toBeCloseTo(242, 9)
+    expect(rings[0][1]).toBeCloseTo(373.5, 9)
+    // seed (= 弾 id) は再配置後も保持される
+    expect(layer.activeSeeds()).toEqual([1])
+  })
+
+  it('FZ-34: remapAcrossLayouts の往復で座標が戻り、空レイヤーでも例外にならない (#28 N1)', () => {
+    const layer = new FizzleEffectLayer()
+    expect(() => layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)).not.toThrow()
+    layer.spawn(430, 280, 0xff0000, 4, 1, 1000)
+    layer.remapAcrossLayouts(LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    layer.remapAcrossLayouts(PORTRAIT_LAYOUT, LANDSCAPE_LAYOUT)
+    layer.update(1000)
+    const rings = ringCalls()
+    expect(rings).toHaveLength(1)
+    expect(rings[0][0]).toBeCloseTo(430, 9)
+    expect(rings[0][1]).toBeCloseTo(280, 9)
   })
 })
