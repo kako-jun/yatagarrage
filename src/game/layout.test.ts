@@ -210,13 +210,22 @@ describe('縦向き幾何での危険度 (#28)', () => {
     expect(scores[0]).toBeLessThan(1.0)
   })
 
-  it('縦向き: プレイエリア外 (左帯の中) の弾は危険度に数えない', () => {
+  it('縦向き: 左帯の中 (左端から 80px 以内) の弾は左列エリアに home として数えられ、マージン外は全エリア 0', () => {
+    // 左帯 (x < 34) はプレイエリア外だが、危険度計算の除外範囲は
+    // プレイエリア ±80px のため、その内側の弾は areaFromPoint の
+    // 端クランプで左列エリアが home になり +1.0 される (数えない
+    // のではない)。(10, 400) の home は index 3 (左列・中段)。
+    // 隣接エリアへの接近分 (+0.35) は、最も近い index 4 でも矩形まで
+    // 162px 以上離れているため入らない
     const scores = computeAreaDanger([{ x: 10, y: 400, vx: 0, vy: 0 }], [], PORTRAIT_LAYOUT)
-    // 左帯はプレイエリア外だが areaFromPoint は端へクランプするため、
-    // ±80px の範囲内なら home として数えられる。帯の外 (x < left-80)
-    // は除外されることを別途確認する
+    expect(scores).toHaveLength(9)
+    expect(scores[3]).toBeCloseTo(1.0, 9)
+    for (const i of [0, 1, 2, 4, 5, 6, 7, 8]) {
+      expect(scores[i]).toBe(0)
+    }
+    // マージンの外 (x < left - 80 = -46) の弾は源として除外され、
+    // 全エリア 0 になる
     const outside = computeAreaDanger([{ x: -100, y: 400, vx: 0, vy: 0 }], [], PORTRAIT_LAYOUT)
     expect(outside.every(s => s === 0)).toBe(true)
-    expect(scores.length).toBe(9)
   })
 })
