@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { areaCenter, areaRect } from './areas'
 import {
+  areaChebyshevDistance,
   effectiveTransitOffset,
+  evaluateLongMoveBonus,
+  hoverSwayOffset,
   pickMicroOffset,
   pickTransitOffset,
   planPath,
   replanTransit,
   routeClearance,
   scoreRoute,
+  transitWeaveOffset,
+  HOVER_SWAY_X_PERIOD_MS,
+  HOVER_SWAY_X_PX,
+  HOVER_SWAY_Y_PERIOD_MS,
+  HOVER_SWAY_Y_PX,
+  LONG_MOVE_BONUS,
+  LONG_MOVE_MIN_CHEBYSHEV,
   REPLAN_DANGER_CLEARANCE_PX,
   REPLAN_DANGER_MIN_INTERVAL_MS,
   REPLAN_INTERVAL_MS,
@@ -16,6 +26,9 @@ import {
   TRANSIT_OFFSET_MAX_PX,
   TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX,
   TRANSIT_THREAT_CLEARANCE_PX,
+  WEAVE_AMPLITUDE_PX,
+  WEAVE_FADE_DISTANCE_PX,
+  WEAVE_PERIOD_MS,
 } from './areaControl'
 import { trajectoryClearance, type DangerSource } from './danger'
 
@@ -645,6 +658,307 @@ describe('effectiveTransitOffset (回帰 S3: 72px カットオフ)', () => {
   it('閾値未満・ゼロ・負の距離ではオフセットを付けない', () => {
     for (const dist of [TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX - 1, 1, 0, -10]) {
       expect(effectiveTransitOffset(offset, dist)).toEqual({ x: 0, y: 0 })
+    }
+  })
+})
+
+describe('transitWeaveOffset (蛇行: #25)', () => {
+  const FAR = 500 // フェードが効かない十分な残距離
+
+  it('TC-W1: 方向ベクトルが (0,0) ならオフセットは (0,0)', () => {
+    expect(transitWeaveOffset(0, 0, 115, FAR)).toEqual({ x: 0, y: 0 })
+    expect(transitWeaveOffset(0, 0, 0, FAR)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('TC-W2: 残距離が 0 以下ならオフセットは (0,0)', () => {
+    expect(transitWeaveOffset(1, 0, 115, 0)).toEqual({ x: 0, y: 0 })
+    expect(transitWeaveOffset(1, 0, 115, -1)).toEqual({ x: 0, y: 0 })
+    expect(transitWeaveOffset(0.6, 0.8, 345, -100)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('TC-W3: 残距離 1px では微小だが 0 でないオフセットになる (フェード下限側)', () => {
+    const off = transitWeaveOffset(1, 0, WEAVE_PERIOD_MS / 4, 1)
+    const mag = Math.hypot(off.x, off.y)
+    expect(mag).toBeGreaterThan(0)
+    expect(mag).toBeCloseTo(WEAVE_AMPLITUDE_PX / WEAVE_FADE_DISTANCE_PX, 10)
+    expect(mag).toBeLessThan(0.2)
+  })
+
+  it('TC-W4: フェード境界 139/140/141px — 139 のみ線形減衰し、140・141 は全振幅', () => {
+    const t = WEAVE_PERIOD_MS / 4 // sin = 1 (最大振幅の位相)
+    const magAt = (dist: number) => Math.hypot(...Object.values(transitWeaveOffset(1, 0, t, dist)))
+    expect(magAt(WEAVE_FADE_DISTANCE_PX - 1)).toBeCloseTo(
+      WEAVE_AMPLITUDE_PX * ((WEAVE_FADE_DISTANCE_PX - 1) / WEAVE_FADE_DISTANCE_PX),
+      10,
+    )
+    expect(magAt(WEAVE_FADE_DISTANCE_PX - 1)).toBeLessThan(WEAVE_AMPLITUDE_PX)
+    expect(magAt(WEAVE_FADE_DISTANCE_PX)).toBeCloseTo(WEAVE_AMPLITUDE_PX, 10)
+    expect(magAt(WEAVE_FADE_DISTANCE_PX + 1)).toBeCloseTo(WEAVE_AMPLITUDE_PX, 10)
+  })
+
+  it('TC-W5: オフセットは進行方向と直交する (複数方向で内積 = 0)', () => {
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [0, 1],
+      [1, 1],
+      [3, 4],
+      [-2, 1],
+      [0.3, -0.7],
+    ]
+    for (const [dx, dy] of dirs) {
+      for (const t of [37, 115, 200, 345]) {
+        const off = transitWeaveOffset(dx, dy, t, FAR)
+        expect(off.x * dx + off.y * dy).toBeCloseTo(0, 9)
+      }
+    }
+  })
+
+  it('TC-W6: 時刻・方向・残距離を掃引しても |offset| は振幅 18px を超えない', () => {
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [0, -1],
+      [1, 1],
+      [-3, 4],
+    ]
+    for (const [dx, dy] of dirs) {
+      for (const dist of [1, 70, 139, 140, 500]) {
+        for (let t = 0; t <= WEAVE_PERIOD_MS * 2; t += 7) {
+          const off = transitWeaveOffset(dx, dy, t, dist)
+          expect(Math.hypot(off.x, off.y)).toBeLessThanOrEqual(WEAVE_AMPLITUDE_PX + 1e-9)
+        }
+      }
+    }
+  })
+
+  it('TC-W7: 位相 — t=115 で最大、t=230 で 0、t=345 で逆向き最大', () => {
+    // 進行方向 (1,0) の右手側が正: オフセットは +y に出る
+    const quarter = transitWeaveOffset(1, 0, WEAVE_PERIOD_MS / 4, FAR)
+    expect(quarter.x).toBeCloseTo(0, 10)
+    expect(quarter.y).toBeCloseTo(WEAVE_AMPLITUDE_PX, 10)
+
+    const half = transitWeaveOffset(1, 0, WEAVE_PERIOD_MS / 2, FAR)
+    expect(half.x).toBeCloseTo(0, 9)
+    expect(half.y).toBeCloseTo(0, 9)
+
+    const threeQuarter = transitWeaveOffset(1, 0, (WEAVE_PERIOD_MS * 3) / 4, FAR)
+    expect(threeQuarter.x).toBeCloseTo(0, 10)
+    expect(threeQuarter.y).toBeCloseTo(-WEAVE_AMPLITUDE_PX, 10)
+  })
+
+  it('TC-W8: 周期性 — offset(t) = offset(t + 460ms)', () => {
+    for (const t of [0, 37, 115, 230, 345, 459]) {
+      const a = transitWeaveOffset(0.6, 0.8, t, FAR)
+      const b = transitWeaveOffset(0.6, 0.8, t + WEAVE_PERIOD_MS, FAR)
+      expect(b.x).toBeCloseTo(a.x, 9)
+      expect(b.y).toBeCloseTo(a.y, 9)
+    }
+  })
+
+  it('TC-W10: 非単位ベクトル (3,4) と単位ベクトル (0.6,0.8) で同一結果 (方向のみに依存)', () => {
+    for (const t of [0, 115, 200, 345]) {
+      const scaled = transitWeaveOffset(3, 4, t, FAR)
+      const unit = transitWeaveOffset(0.6, 0.8, t, FAR)
+      expect(scaled.x).toBeCloseTo(unit.x, 10)
+      expect(scaled.y).toBeCloseTo(unit.y, 10)
+    }
+  })
+
+  // 特性記録テスト (合否の本筋ではない): 現実装は NaN を検証せず素通しする。
+  // 呼び出し側 (GameScene) は実座標ベースの有限な方向しか渡さない前提であり、
+  // この挙動を「仕様」として固定するものではない。将来 NaN ガードが入れば
+  // このテストは意図的に書き換えること
+  it('TC-W9 [特性記録]: transitWeaveOffset は NaN 入力を素通しして NaN を返す (現実装の記録)', () => {
+    const off = transitWeaveOffset(Number.NaN, 0, 115, FAR)
+    expect(Number.isNaN(off.x)).toBe(true)
+    expect(Number.isNaN(off.y)).toBe(true)
+  })
+
+  it('TC-W9 [特性記録]: hoverSwayOffset は NaN 時刻を素通しして NaN を返す (現実装の記録)', () => {
+    const off = hoverSwayOffset(Number.NaN)
+    expect(Number.isNaN(off.x)).toBe(true)
+    expect(Number.isNaN(off.y)).toBe(true)
+  })
+})
+
+describe('hoverSwayOffset (待機揺れ: #25)', () => {
+  it('TC-Hv1: t=0 では (0,0)', () => {
+    expect(hoverSwayOffset(0)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('TC-Hv2: t=975 で x が最大 +3、t=675 で y が最大 +2.5 (前後 1ms はそれ未満)', () => {
+    expect(HOVER_SWAY_X_PERIOD_MS / 4).toBe(975)
+    expect(HOVER_SWAY_Y_PERIOD_MS / 4).toBe(675)
+    expect(hoverSwayOffset(975).x).toBeCloseTo(HOVER_SWAY_X_PX, 10)
+    expect(hoverSwayOffset(974).x).toBeLessThan(HOVER_SWAY_X_PX)
+    expect(hoverSwayOffset(976).x).toBeLessThan(HOVER_SWAY_X_PX)
+    expect(hoverSwayOffset(675).y).toBeCloseTo(HOVER_SWAY_Y_PX, 10)
+    expect(hoverSwayOffset(674).y).toBeLessThan(HOVER_SWAY_Y_PX)
+    expect(hoverSwayOffset(676).y).toBeLessThan(HOVER_SWAY_Y_PX)
+  })
+
+  it('TC-Hv3: 時刻を掃引しても |x| <= 3 かつ |y| <= 2.5', () => {
+    for (let t = 0; t <= 30_000; t += 37) {
+      const off = hoverSwayOffset(t)
+      expect(Math.abs(off.x)).toBeLessThanOrEqual(HOVER_SWAY_X_PX + 1e-9)
+      expect(Math.abs(off.y)).toBeLessThanOrEqual(HOVER_SWAY_Y_PX + 1e-9)
+    }
+  })
+})
+
+describe('evaluateLongMoveBonus (長距離移動ボーナス: #25 ポイント7)', () => {
+  it('赤エリアからチェビシェフ距離 2 以上の移動は到達時に +30', () => {
+    expect(LONG_MOVE_BONUS).toBe(30)
+    expect(evaluateLongMoveBonus(0, 8, true)).toBe(LONG_MOVE_BONUS) // 角→対角
+    expect(evaluateLongMoveBonus(4, 0, true)).toBe(0) // 中央→角は距離 1 (対照)
+    expect(evaluateLongMoveBonus(6, 2, true)).toBe(LONG_MOVE_BONUS) // 角→対角 (逆向き)
+  })
+
+  it('隣接移動 (チェビシェフ距離 1) では付かない — 斜め 1 マスも含む', () => {
+    for (const to of [1, 3, 5, 7]) {
+      expect(evaluateLongMoveBonus(4, to, true)).toBe(0) // 上下左右
+    }
+    for (const to of [0, 2, 6, 8]) {
+      expect(evaluateLongMoveBonus(4, to, true)).toBe(0) // 斜め 1 マス
+    }
+    expect(evaluateLongMoveBonus(4, 4, true)).toBe(0) // 移動なし
+  })
+
+  it('出発エリアが安全なら、どれだけ遠くても付かない', () => {
+    expect(evaluateLongMoveBonus(0, 8, false)).toBe(0)
+    expect(evaluateLongMoveBonus(0, 2, false)).toBe(0)
+    expect(evaluateLongMoveBonus(0, 6, false)).toBe(0)
+  })
+
+  it('境界: チェビシェフ距離 1/2 の境目 (真横 2 マス・斜め 2 マス・縦 2 マス)', () => {
+    expect(LONG_MOVE_MIN_CHEBYSHEV).toBe(2)
+    expect(areaChebyshevDistance(0, 2)).toBe(2)
+    expect(evaluateLongMoveBonus(0, 2, true)).toBe(LONG_MOVE_BONUS) // 真横 2 マス
+    expect(areaChebyshevDistance(0, 8)).toBe(2)
+    expect(evaluateLongMoveBonus(0, 8, true)).toBe(LONG_MOVE_BONUS) // 斜め 2 マス
+    expect(areaChebyshevDistance(0, 6)).toBe(2)
+    expect(evaluateLongMoveBonus(0, 6, true)).toBe(LONG_MOVE_BONUS) // 縦 2 マス
+    expect(areaChebyshevDistance(0, 1)).toBe(1)
+    expect(evaluateLongMoveBonus(0, 1, true)).toBe(0) // 真横 1 マス
+    expect(areaChebyshevDistance(0, 4)).toBe(1)
+    expect(evaluateLongMoveBonus(0, 4, true)).toBe(0) // 斜め 1 マス
+    expect(areaChebyshevDistance(0, 3)).toBe(1)
+    expect(evaluateLongMoveBonus(0, 3, true)).toBe(0) // 縦 1 マス
+  })
+
+  it('安全地帯同士の長距離往復を繰り返し評価しても一度も付かない (純粋関数レベルの稼ぎ対策)', () => {
+    // 到達前・引き返しでの非付与は GameScene 側の pending 管理の責務であり
+    // 統合レイヤーの観点 (本テストの対象外)。ここでは「出発が安全な評価は
+    // 何度繰り返しても 0」という純粋関数側の前提だけを固定する
+    for (let i = 0; i < 10; i++) {
+      expect(evaluateLongMoveBonus(0, 8, false)).toBe(0)
+      expect(evaluateLongMoveBonus(8, 0, false)).toBe(0)
+    }
+  })
+})
+
+describe('planPath (直行経路: #25 ポイント8)', () => {
+  /** 経路ポリラインの全長 */
+  const routeLength = (from: { x: number; y: number }, route: Array<{ x: number; y: number }>) => {
+    let len = 0
+    let prev = from
+    for (const p of route) {
+      len += Math.hypot(p.x - prev.x, p.y - prev.y)
+      prev = p
+    }
+    return len
+  }
+  /** ポリラインを密にサンプルした点列 */
+  const sampleRoute = (from: { x: number; y: number }, route: Array<{ x: number; y: number }>) => {
+    const points: Array<{ x: number; y: number }> = []
+    let prev = from
+    for (const p of route) {
+      const segLen = Math.hypot(p.x - prev.x, p.y - prev.y)
+      const steps = Math.max(1, Math.ceil(segLen / 2))
+      for (let i = 1; i <= steps; i++) {
+        points.push({ x: prev.x + ((p.x - prev.x) * i) / steps, y: prev.y + ((p.y - prev.y) * i) / steps })
+      }
+      prev = p
+    }
+    return points
+  }
+
+  it('角→対角の斜め移動で、経路は目的地中心のみで中間セルの中心をウェイポイントにしない', () => {
+    const from = areaCenter(0)
+    const route = planPath(from, 8, [])
+    expect(route).toEqual([areaCenter(8)])
+    const intermediateCenters = [1, 2, 3, 4, 5, 6, 7].map(i => areaCenter(i))
+    for (const wp of route.slice(0, -1)) {
+      for (const c of intermediateCenters) {
+        expect(wp).not.toEqual(c)
+      }
+    }
+  })
+
+  it('辺中央→斜め中央の移動でも、経路サンプルが中間セルの中心を通過しない', () => {
+    const cases: Array<[number, number]> = [
+      [0, 5], // 左上 → 中段右 (斜め)
+      [7, 2], // 下段中央 → 上段右 (斜め)
+      [1, 8], // 上段中央 → 下段右 (斜め)
+    ]
+    for (const [fromIdx, toIdx] of cases) {
+      const from = areaCenter(fromIdx)
+      const route = planPath(from, toIdx, [])
+      expect(route).toEqual([areaCenter(toIdx)])
+      const samples = sampleRoute(from, route)
+      for (let i = 0; i < 9; i++) {
+        if (i === fromIdx || i === toIdx) continue
+        const c = areaCenter(i)
+        const minDist = Math.min(...samples.map(p => Math.hypot(p.x - c.x, p.y - c.y)))
+        expect(minDist).toBeGreaterThan(40)
+      }
+    }
+  })
+
+  it('経路サンプルは出発→目的地の直線回廊上に留まる (迂回による逸脱ゼロ)', () => {
+    const cases: Array<[number, number]> = [
+      [0, 8],
+      [6, 2],
+      [3, 5],
+      [0, 5],
+    ]
+    for (const [fromIdx, toIdx] of cases) {
+      const from = areaCenter(fromIdx)
+      const goal = areaCenter(toIdx)
+      const route = planPath(from, toIdx, [])
+      const dx = goal.x - from.x
+      const dy = goal.y - from.y
+      const len = Math.hypot(dx, dy)
+      for (const p of sampleRoute(from, route)) {
+        // 直線からの垂直距離 (蛇行・マイクロ回避は GameScene 側の描画/追跡点
+        // オフセットであり、経路そのものには含まれない)
+        const perp = Math.abs((p.x - from.x) * dy - (p.y - from.y) * dx) / len
+        expect(perp).toBeLessThan(1e-9)
+      }
+    }
+  })
+
+  it('到達所要時間の見積り: 経路長は直線距離と一致し、L 字迂回より短い (速度 560px/s 帯域)', () => {
+    // GameScene の CROW_MOVE_SPEED = 560px/s 前提の見積り (純粋関数レベル)。
+    // 経路長 = 直線距離であること自体が「他の移動と同帯域」の根拠になる
+    const CROW_MOVE_SPEED_PX_S = 560
+    for (const [fromIdx, toIdx] of [
+      [0, 8],
+      [0, 2],
+      [6, 8],
+      [0, 6],
+    ] as Array<[number, number]>) {
+      const from = areaCenter(fromIdx)
+      const goal = areaCenter(toIdx)
+      const route = planPath(from, toIdx, [])
+      const straight = Math.hypot(goal.x - from.x, goal.y - from.y)
+      expect(routeLength(from, route)).toBeCloseTo(straight, 9)
+      const estimateMs = (routeLength(from, route) / CROW_MOVE_SPEED_PX_S) * 1000
+      expect(estimateMs).toBeCloseTo((straight / CROW_MOVE_SPEED_PX_S) * 1000, 6)
+      // L 字経路 (横→縦) だった場合の見積りより短い
+      const lShape = Math.abs(goal.x - from.x) + Math.abs(goal.y - from.y)
+      if (goal.x !== from.x && goal.y !== from.y) {
+        expect(routeLength(from, route)).toBeLessThan(lShape)
+      }
     }
   })
 })
