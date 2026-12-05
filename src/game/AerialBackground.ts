@@ -1,5 +1,5 @@
 import { Assets, CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js'
-import { PLAY_AREA_BOTTOM, PLAY_AREA_CENTER_X, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
+import { LANDSCAPE_LAYOUT, type Layout } from './layout'
 import plateUrl from '../assets/aerial-plate-square.jpg'
 import hazeUrl from '../assets/haze.jpg'
 
@@ -24,15 +24,18 @@ import hazeUrl from '../assets/haze.jpg'
  * - 視差レイヤーの靄 (haze) は大気の層として写真の上に screen 合成で流す。
  *   こちらは柔らかい層なのでドット化の対象外 (暗幕で一緒に沈む)
  * - 傾く/回るのはこのコンテナの中だけ。弾の軌道は真下から真っすぐのまま
+ *
+ * レイアウト (#28): 幾何はアクティブなレイアウトに従う。回転・ドット化の
+ * 方式は両向きで維持し、カバー方式として「正方形プレート (1600px 表示)
+ * をプレイエリア中心に敷く」を縦向きでもそのまま使う: 縦向きビュー
+ * (450×800) の四隅は中心 (242, 373.5) から最大でも約 490px (論理 px、
+ * 傾きの逆変換とドリフトを足してもモザイク換算で内接円半径 320px の
+ * 範囲内) に収まるため、同じプレート・同じ表示サイズで縦長矩形も
+ * 覆える。モザイク解像度は MOSAIC_K = 0.4 を両向き共通とし、縦向きでは
+ * 180×320 になる (ドット 1 個の論理サイズ 2.5px は横向きと同一)。
  */
 
-const CENTER_X = PLAY_AREA_CENTER_X
-const CENTER_Y = PLAY_AREA_BOTTOM / 2
-
-/** モザイク描画用オフスクリーンの解像度 (= ドット絵の実解像度) */
-const MOSAIC_W = 320
-const MOSAIC_H = 240
-const MOSAIC_K = MOSAIC_W / VIEW_WIDTH // 論理 px → モザイク px の換算 (0.4)
+const MOSAIC_K = 0.4 // 論理 px → モザイク px の換算。ドットは 1/0.4 = 2.5px 四方
 /** プレートの表示サイズ (論理 px)。画面対角 1000px に対して 1.6 倍 */
 const PLATE_DISPLAY = 1600
 /** 回転周期: 360° を 240 秒で 1 周 (穏やかさ優先) */
@@ -42,35 +45,24 @@ const DARK_OVERLAY_ALPHA = 0.38
 
 export class AerialBackground {
   readonly container = new Container()
+  private layout: Layout
   private ground: Sprite
   private haze = new Sprite()
-  private mosaicCanvas: HTMLCanvasElement
+  private dark = new Graphics()
   private mosaicCtx: CanvasRenderingContext2D
   private mosaicSource: CanvasSource
   private plateImage: HTMLImageElement | null = null
   private elapsed = 0
 
-  constructor() {
+  constructor(layout: Layout = LANDSCAPE_LAYOUT) {
+    this.layout = layout
     // --- ドット絵化パイプライン (背景専用ポスト処理) ---
-    this.mosaicCanvas = document.createElement('canvas')
-    this.mosaicCanvas.width = MOSAIC_W
-    this.mosaicCanvas.height = MOSAIC_H
-    const ctx = this.mosaicCanvas.getContext('2d')
-    if (ctx === null) throw new Error('2d context が取得できない')
-    this.mosaicCtx = ctx
-    // 読み込み完了までは暗い単色でつなぐ (真っ黒にしない)
-    this.mosaicCtx.fillStyle = '#0a0e14'
-    this.mosaicCtx.fillRect(0, 0, MOSAIC_W, MOSAIC_H)
-    this.mosaicSource = new CanvasSource({
-      resource: this.mosaicCanvas,
-      width: MOSAIC_W,
-      height: MOSAIC_H,
-      scaleMode: 'nearest',
-    })
-    this.mosaicSource.update()
+    const pipeline = this.createMosaicPipeline(layout)
+    this.mosaicCtx = pipeline.ctx
+    this.mosaicSource = pipeline.source
     this.ground = new Sprite(new Texture({ source: this.mosaicSource }))
-    this.ground.width = VIEW_WIDTH
-    this.ground.height = VIEW_HEIGHT
+    this.ground.width = layout.viewWidth
+    this.ground.height = layout.viewHeight
     this.container.addChild(this.ground)
 
     // 写真プレートは通常の Image で読み、モザイク Canvas への描画元にする
@@ -84,12 +76,12 @@ export class AerialBackground {
 
     // --- 視差レイヤー: 靄 ---
     this.haze.anchor.set(0.5)
-    this.haze.width = VIEW_WIDTH * 1.95
-    this.haze.height = VIEW_HEIGHT * 1.95
+    this.haze.width = layout.viewWidth * 1.95
+    this.haze.height = layout.viewHeight * 1.95
     this.haze.texture = Texture.EMPTY
     this.haze.blendMode = 'screen'
     this.haze.alpha = 0
-    this.haze.position.set(CENTER_X, CENTER_Y)
+    this.haze.position.set(this.centerX, this.centerY)
     this.container.addChild(this.haze)
     void Assets.load<Texture>(hazeUrl)
       .then((haze) => {
@@ -100,9 +92,75 @@ export class AerialBackground {
       .catch(() => {})
 
     // --- 半透明黒オーバーレイ (背景の前面・ゲーム要素の背面) ---
-    const dark = new Graphics()
-    dark.rect(0, 0, VIEW_WIDTH, VIEW_HEIGHT).fill({ color: 0x000000, alpha: DARK_OVERLAY_ALPHA })
-    this.container.addChild(dark)
+    this.drawDarkOverlay(layout)
+    this.container.addChild(this.dark)
+  }
+
+  /** プレートの回転中心 x (プレイエリアの左右中心) */
+  private get centerX(): number {
+    return this.layout.playAreaCenterX
+  }
+
+  /** プレートの回転中心 y (プレイエリアの上下中心) */
+  private get centerY(): number {
+    return (this.layout.playArea.top + this.layout.playArea.bottom) / 2
+  }
+
+  private get mosaicW(): number {
+    return Math.round(this.layout.viewWidth * MOSAIC_K)
+  }
+
+  private get mosaicH(): number {
+    return Math.round(this.layout.viewHeight * MOSAIC_K)
+  }
+
+  private createMosaicPipeline(layout: Layout): {
+    ctx: CanvasRenderingContext2D
+    source: CanvasSource
+  } {
+    const w = Math.round(layout.viewWidth * MOSAIC_K)
+    const h = Math.round(layout.viewHeight * MOSAIC_K)
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) throw new Error('2d context が取得できない')
+    // 読み込み完了までは暗い単色でつなぐ (真っ黒にしない)
+    ctx.fillStyle = '#0a0e14'
+    ctx.fillRect(0, 0, w, h)
+    const source = new CanvasSource({ resource: canvas, width: w, height: h, scaleMode: 'nearest' })
+    source.update()
+    return { ctx, source }
+  }
+
+  private drawDarkOverlay(layout: Layout): void {
+    this.dark.clear()
+    this.dark
+      .rect(0, 0, layout.viewWidth, layout.viewHeight)
+      .fill({ color: 0x000000, alpha: DARK_OVERLAY_ALPHA })
+  }
+
+  /**
+   * レイアウト切替 (#28): モザイク解像度・表示サイズ・回転中心・暗幕を
+   * 新しいレイアウトへ引き直す。プレート画像そのものと回転の位相
+   * (elapsed) は保たれるため、切替で背景が跳ぶことはない
+   */
+  setLayout(layout: Layout): void {
+    if (layout.id === this.layout.id) return
+    this.layout = layout
+    const pipeline = this.createMosaicPipeline(layout)
+    const oldTexture = this.ground.texture
+    this.mosaicCtx = pipeline.ctx
+    this.mosaicSource = pipeline.source
+    this.ground.texture = new Texture({ source: this.mosaicSource })
+    oldTexture.destroy(true)
+    this.ground.width = layout.viewWidth
+    this.ground.height = layout.viewHeight
+    this.haze.width = layout.viewWidth * 1.95
+    this.haze.height = layout.viewHeight * 1.95
+    this.haze.position.set(this.centerX, this.centerY)
+    this.drawDarkOverlay(layout)
+    this.drawMosaic(this.elapsed)
   }
 
   /**
@@ -117,8 +175,8 @@ export class AerialBackground {
     // 視差: 靄の層は地面とは独立した位相でゆっくり流れ、傾きでは少し沈む
     const tilt = this.tiltAmount
     this.haze.position.set(
-      CENTER_X + Math.sin(elapsedMs / 23000 + 1.1) * 90,
-      CENTER_Y + Math.cos(elapsedMs / 29000) * 46 - tilt * 36,
+      this.centerX + Math.sin(elapsedMs / 23000 + 1.1) * 90,
+      this.centerY + Math.cos(elapsedMs / 29000) * 46 - tilt * 36,
     )
     this.haze.alpha = this.haze.texture === Texture.EMPTY ? 0 : 0.26 + 0.1 * Math.sin(elapsedMs / 15000)
   }
@@ -128,7 +186,7 @@ export class AerialBackground {
     const ctx = this.mosaicCtx
     ctx.imageSmoothingEnabled = false
     ctx.fillStyle = '#0a0e14'
-    ctx.fillRect(0, 0, MOSAIC_W, MOSAIC_H)
+    ctx.fillRect(0, 0, this.mosaicW, this.mosaicH)
     const img = this.plateImage
     if (img !== null) {
       // 見えている中心のドリフト (論理 px で最大 ±31 / ±24 程度の小さな漂い)
@@ -142,8 +200,8 @@ export class AerialBackground {
       // ゆっくりした 360° 回転
       const rotation = ((elapsedMs / ROTATION_PERIOD_MS) * Math.PI * 2) % (Math.PI * 2)
 
-      const pivotX = CENTER_X * MOSAIC_K
-      const pivotY = CENTER_Y * MOSAIC_K
+      const pivotX = this.centerX * MOSAIC_K
+      const pivotY = this.centerY * MOSAIC_K
       const half = (PLATE_DISPLAY * MOSAIC_K) / 2
       ctx.save()
       ctx.translate(pivotX + driftX * MOSAIC_K, pivotY + driftY * MOSAIC_K)
