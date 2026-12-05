@@ -2,14 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { areaCenter, areaRect } from './areas'
 import { DANGER_THRESHOLD, RED_GRACE_MS, updateDangerTracking, type DangerTracking } from './danger'
 import {
+  advanceHitCinematic,
+  cinematicGameDeltaMs,
   hitCinematicCamera,
   hitCinematicCanSkip,
   hitCinematicFinished,
   hitCinematicZoom,
   hitDartPosition,
+  isPlayerFrozen,
   planHitDart,
+  survivalScoreAccrues,
   HIT_CINEMATIC_DURATION_MS,
   HIT_CINEMATIC_SKIP_MIN_MS,
+  HIT_CINEMATIC_SLOWMO_FACTOR,
   HIT_CINEMATIC_ZOOM_MAX,
   HIT_DART_CELL_INSET_PX,
   HIT_DART_LEAD_MS,
@@ -280,5 +285,93 @@ describe('hitCinematicZoom / hitCinematicCamera (被弾シネマティック: #2
   it('終了判定の時刻境界 4999/5000ms', () => {
     expect(hitCinematicFinished(HIT_CINEMATIC_DURATION_MS - 1)).toBe(false)
     expect(hitCinematicFinished(HIT_CINEMATIC_DURATION_MS)).toBe(true)
+  })
+})
+
+describe('isPlayerFrozen (プレイヤー凍結条件: #25 シネマティック)', () => {
+  it('生存中かつシネマティックでなければ凍結しない', () => {
+    expect(isPlayerFrozen(true, false)).toBe(false)
+  })
+
+  it('生存中でもシネマティック中は凍結する', () => {
+    expect(isPlayerFrozen(true, true)).toBe(true)
+  })
+
+  it('被弾確定後 (playerAlive = false) はシネマティックでなくても凍結する', () => {
+    expect(isPlayerFrozen(false, false)).toBe(true)
+  })
+
+  it('被弾確定後かつシネマティック中も凍結する', () => {
+    expect(isPlayerFrozen(false, true)).toBe(true)
+  })
+})
+
+describe('survivalScoreAccrues (生存スコア加算条件: #25 シネマティック)', () => {
+  it('生存中かつシネマティックでなければ加算する', () => {
+    expect(survivalScoreAccrues(true, false)).toBe(true)
+  })
+
+  it('生存中でもシネマティック中は加算しない', () => {
+    expect(survivalScoreAccrues(true, true)).toBe(false)
+  })
+
+  it('被弾確定後はシネマティックでなくても加算しない', () => {
+    expect(survivalScoreAccrues(false, false)).toBe(false)
+  })
+
+  it('被弾確定後かつシネマティック中も加算しない', () => {
+    expect(survivalScoreAccrues(false, true)).toBe(false)
+  })
+
+  it('isPlayerFrozen の否定と全真理値表で一致する (凍結中は加算しない原則)', () => {
+    for (const alive of [true, false]) {
+      for (const cinematic of [true, false]) {
+        expect(survivalScoreAccrues(alive, cinematic)).toBe(!isPlayerFrozen(alive, cinematic))
+      }
+    }
+  })
+})
+
+describe('cinematicGameDeltaMs (シネマティック中の時間換算: #25 シネマティック)', () => {
+  it('シネマティックでなければ実時間をそのまま返す', () => {
+    expect(cinematicGameDeltaMs(16, false)).toBe(16)
+    expect(cinematicGameDeltaMs(1000, false)).toBe(1000)
+  })
+
+  it('シネマティック中はスローモーション倍率 (0.12) が掛かる', () => {
+    expect(HIT_CINEMATIC_SLOWMO_FACTOR).toBe(0.12)
+    expect(cinematicGameDeltaMs(1000, true)).toBeCloseTo(120, 9)
+    expect(cinematicGameDeltaMs(16, true)).toBeCloseTo(16 * HIT_CINEMATIC_SLOWMO_FACTOR, 9)
+  })
+
+  it('delta = 0 ではシネマティック中でも通常時でも 0', () => {
+    expect(cinematicGameDeltaMs(0, true)).toBe(0)
+    expect(cinematicGameDeltaMs(0, false)).toBe(0)
+  })
+})
+
+describe('advanceHitCinematic (シネマティックの 1 フレーム進行: #25 シネマティック)', () => {
+  it('実時間経過が realDeltaMs だけ進み、未達なら finished = false', () => {
+    expect(advanceHitCinematic(1000, 16, false)).toEqual({ elapsedRealMs: 1016, finished: false })
+  })
+
+  it('負の delta は 0 として扱い、経過は巻き戻らない', () => {
+    expect(advanceHitCinematic(1000, -50, false)).toEqual({ elapsedRealMs: 1000, finished: false })
+  })
+
+  it('境界: 次の経過が 4999ms ではまだ終了しない', () => {
+    expect(advanceHitCinematic(4900, 99, false)).toEqual({ elapsedRealMs: 4999, finished: false })
+  })
+
+  it('境界: 次の経過がちょうど 5000ms (HIT_CINEMATIC_DURATION_MS) で終了する', () => {
+    expect(advanceHitCinematic(4900, 100, false)).toEqual({ elapsedRealMs: 5000, finished: true })
+  })
+
+  it('境界: 次の経過が 5001ms でも終了する', () => {
+    expect(advanceHitCinematic(4900, 101, false)).toEqual({ elapsedRealMs: 5001, finished: true })
+  })
+
+  it('skipRequested = true なら経過が短くても即座に終了する (経過自体は加算される)', () => {
+    expect(advanceHitCinematic(0, 16, true)).toEqual({ elapsedRealMs: 16, finished: true })
   })
 })

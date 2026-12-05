@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { areaCenter, areaRect } from './areas'
 import {
   areaChebyshevDistance,
+  beginPendingLongMove,
   effectiveTransitOffset,
+  evaluateLongMoveArrival,
   evaluateLongMoveBonus,
   hoverSwayOffset,
   pickMicroOffset,
@@ -29,8 +31,9 @@ import {
   WEAVE_AMPLITUDE_PX,
   WEAVE_FADE_DISTANCE_PX,
   WEAVE_PERIOD_MS,
+  type PendingLongMove,
 } from './areaControl'
-import { trajectoryClearance, type DangerSource } from './danger'
+import { DANGER_THRESHOLD, trajectoryClearance, type DangerSource } from './danger'
 
 const still = (x: number, y: number): DangerSource => ({ x, y, vx: 0, vy: 0 })
 
@@ -959,6 +962,105 @@ describe('planPath (直行経路: #25 ポイント8)', () => {
       if (goal.x !== from.x && goal.y !== from.y) {
         expect(routeLength(from, route)).toBeLessThan(lShape)
       }
+    }
+  })
+})
+
+describe('beginPendingLongMove (長距離移動の保留状態の開始: #25 ポイント7)', () => {
+  /** 指定エリアだけに危険度を持たせた 9 エリア分のスコア */
+  const scoresWith = (index: number, value: number): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    scores[index] = value
+    return scores
+  }
+
+  it('(b) 移動中でなければ物理エリアが起点になり、赤ければ originDangerous = true', () => {
+    const pending = beginPendingLongMove(null, false, 4, 8, scoresWith(4, DANGER_THRESHOLD + 1))
+    expect(pending).toEqual({ fromArea: 4, toArea: 8, originDangerous: true })
+  })
+
+  it('(b) 物理エリアが赤でなければ originDangerous = false', () => {
+    const pending = beginPendingLongMove(null, false, 4, 8, scoresWith(4, 0))
+    expect(pending).toEqual({ fromArea: 4, toArea: 8, originDangerous: false })
+  })
+
+  it('(b) 危険度の境界: ちょうど DANGER_THRESHOLD で赤、直下では赤でない', () => {
+    expect(beginPendingLongMove(null, false, 0, 8, scoresWith(0, DANGER_THRESHOLD)).originDangerous).toBe(true)
+    expect(
+      beginPendingLongMove(null, false, 0, 8, scoresWith(0, DANGER_THRESHOLD - 0.01)).originDangerous,
+    ).toBe(false)
+  })
+
+  it('(b) 移動中でなく current が残っていても、起点は物理エリアから取り直す', () => {
+    const current: PendingLongMove = { fromArea: 0, toArea: 2, originDangerous: true }
+    const pending = beginPendingLongMove(current, false, 6, 8, scoresWith(6, 0))
+    expect(pending).toEqual({ fromArea: 6, toArea: 8, originDangerous: false })
+  })
+
+  it('(a) 移動中の再選択では起点と originDangerous を引き継ぎ、目的地だけ差し替える', () => {
+    const current: PendingLongMove = { fromArea: 0, toArea: 8, originDangerous: true }
+    // 物理エリア (通過中セル) は赤でなくても、継承した originDangerous は変わらない
+    const pending = beginPendingLongMove(current, true, 4, 6, scoresWith(4, 0))
+    expect(pending).toEqual({ fromArea: 0, toArea: 6, originDangerous: true })
+  })
+
+  it('(a) 再選択を繰り返しても起点は最初の移動のまま維持される', () => {
+    const first = beginPendingLongMove(null, false, 0, 8, scoresWith(0, DANGER_THRESHOLD + 1))
+    const second = beginPendingLongMove(first, true, 4, 6, scoresWith(4, 0))
+    const third = beginPendingLongMove(second, true, 7, 2, scoresWith(7, 0))
+    expect(third).toEqual({ fromArea: 0, toArea: 2, originDangerous: true })
+  })
+
+  it('(c) 移動中でも current が null なら物理エリアにフォールバックする', () => {
+    const pending = beginPendingLongMove(null, true, 3, 8, scoresWith(3, DANGER_THRESHOLD + 1))
+    expect(pending).toEqual({ fromArea: 3, toArea: 8, originDangerous: true })
+  })
+
+  it('dangerScores が空なら ?? 0 フォールバックで originDangerous = false', () => {
+    const pending = beginPendingLongMove(null, false, 4, 8, [])
+    expect(pending).toEqual({ fromArea: 4, toArea: 8, originDangerous: false })
+  })
+
+  it('dangerScores が短く物理エリアの要素が無くても ?? 0 フォールバックで false', () => {
+    const pending = beginPendingLongMove(null, false, 8, 0, [DANGER_THRESHOLD + 1])
+    expect(pending).toEqual({ fromArea: 8, toArea: 0, originDangerous: false })
+  })
+})
+
+describe('evaluateLongMoveArrival (到達時の長距離移動ボーナス評価: #25 ポイント7)', () => {
+  it('目的地に到達し、出発が赤で距離 2 以上なら +30', () => {
+    const pending: PendingLongMove = { fromArea: 0, toArea: 8, originDangerous: true }
+    expect(evaluateLongMoveArrival(pending, 8)).toBe(LONG_MOVE_BONUS)
+  })
+
+  it('目的地と違うエリアに居れば、条件を満たす保留でも 0', () => {
+    const pending: PendingLongMove = { fromArea: 0, toArea: 8, originDangerous: true }
+    expect(evaluateLongMoveArrival(pending, 7)).toBe(0)
+    expect(evaluateLongMoveArrival(pending, 0)).toBe(0)
+  })
+
+  it('出発が安全だった移動は、到達しても 0', () => {
+    const pending: PendingLongMove = { fromArea: 0, toArea: 8, originDangerous: false }
+    expect(evaluateLongMoveArrival(pending, 8)).toBe(0)
+  })
+
+  it('距離 1 の移動は、出発が赤で到達しても 0', () => {
+    const pending: PendingLongMove = { fromArea: 4, toArea: 5, originDangerous: true }
+    expect(evaluateLongMoveArrival(pending, 5)).toBe(0)
+  })
+
+  it('境界: チェビシェフ距離ちょうど 2 なら横・縦・斜め・逆向きの全方向で +30', () => {
+    const pairs: Array<[number, number]> = [
+      [0, 2], // 横 2
+      [0, 6], // 縦 2
+      [0, 8], // 斜め 2
+      [8, 0], // 斜め 2 (逆向き)
+      [2, 0], // 横 2 (逆向き)
+      [6, 0], // 縦 2 (逆向き)
+    ]
+    for (const [fromArea, toArea] of pairs) {
+      const pending: PendingLongMove = { fromArea, toArea, originDangerous: true }
+      expect(evaluateLongMoveArrival(pending, toArea)).toBe(LONG_MOVE_BONUS)
     }
   })
 })
