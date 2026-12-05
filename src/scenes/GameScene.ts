@@ -636,6 +636,24 @@ score: state?.score ?? 0,
 hitCinematicFocus: this.hitCinematic ? { ...this.hitCinematic.focus } : null,
 hitDartAnchor: this.hitDartAnchor ? { ...this.hitDartAnchor } : null,
 hitDartTarget: this.hitDartPlan ? { ...this.hitDartPlan.target } : null,
+// #32: 凍結 pair (カラス + 当てた弾) の観測項目。凍結情報は
+// hitCinematic の id と時刻スカラーそのまま (座標は弾・プレイヤーの
+// 既存項目から取る)
+enemyBulletPositions: state
+? state.enemyBullets.map(b => ({ id: b.id, x: b.x, y: b.y }))
+: [],
+hitCinematicFrozenBulletId: this.hitCinematic?.frozenBulletId ?? null,
+hitCinematicFrozenPhaseMs: this.hitCinematic?.frozenPhaseMs ?? null,
+hitCinematicElapsedRealMs: this.hitCinematic?.elapsedRealMs ?? null,
+hitDartMode: this.hitDartPlan?.mode ?? null,
+trailPointCounts: (() => {
+const counts: Record<string, number> = {}
+const trails = (
+this.trailLayer as unknown as { trails: Map<number, unknown[]> }
+).trails
+for (const [id, points] of trails) counts[String(id)] = points.length
+return counts
+})(),
 }
 },
 stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {

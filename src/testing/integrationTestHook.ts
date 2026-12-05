@@ -59,6 +59,21 @@ export type IntegrationSnapshot = {
   hitDartAnchor: { x: number; y: number } | null
   /** 被弾ダート計画の目標 (ダート中でなければ null) (#28 N2) */
   hitDartTarget: { x: number; y: number } | null
+  /** 実在する敵弾の id と論理座標の一覧 (#32: 凍結弾の不動・非凍結弾のスローモーション進行の観測用) */
+  enemyBulletPositions: { id: number; x: number; y: number }[]
+  /** 被弾シネマティックで凍結されている弾の id (シネマティック中でない / 凍結弾なしは null) (#32) */
+  hitCinematicFrozenBulletId: number | null
+  /** 凍結位相時刻 = 被弾フレームの elapsedMs (シネマティック中でなければ null) (#32) */
+  hitCinematicFrozenPhaseMs: number | null
+  /** シネマティック開始後の実時間経過 (ms)。スキップ可否・終了境界の観測用 (#32) */
+  hitCinematicElapsedRealMs: number | null
+  /** 被弾ダート計画の mode ('intercept' / 'clamped' / 'burst'、計画が無ければ null) (#32) */
+  hitDartMode: string | null
+  /**
+   * エンティティ id ごとのトレイル点数 (TrailLayer の内部 Map の観測)。
+   * 凍結弾はシネマティック中に点が増えないことの検証用 (#32)
+   */
+  trailPointCounts: Record<string, number>
 }
 
 /** GameScene 側のフック (シーン内部の観測とシナリオ駆動) */
