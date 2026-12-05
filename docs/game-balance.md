@@ -104,8 +104,8 @@ elapsedMs   |  事象
 
 実装ポイント:
 - `state.invincibleUntilMs = 2500` (`createInitialGameState`、変更なし)
-- `state.enemySpawnAt = 1500` 初期値は仮の値。`GameScene.initWithState` が rng で初回スポーン時刻 (2000-3000ms) を抽選し、`enemySpawnAt = 初回スポーン時刻 - ENEMY_SPAWN_INTERVAL_MS` を入れることで、ゲート (`elapsedMs - enemySpawnAt >= 1000`) の発火が窓の中の時刻になる。rng は `createInitialGameState` ではなく GameScene 側にあるため、抽選はここで行う
-- `enemy.nextShootAt = elapsedMs + 初弾遅延` (`spawnEnemy`)。初弾遅延は新しい rng 抽選を足さず、射撃間隔の抽選値の割合を `FIRST_SHOT_DELAY_MIN/MAX` (1000-2000ms) の窓へ写して決めるため、`spawnEnemy` の rng 消費回数・順序は従来通り
+- `state.enemySpawnAt = 1500` 初期値は仮の値。`GameScene.initWithState` が rng で初回スポーン時刻 (2000-3000ms) を抽選し、`enemySpawnAt = elapsedMs + (初回スポーン時刻 - ENEMY_SPAWN_INTERVAL_MS)` を入れることで、ゲート (`elapsedMs - enemySpawnAt >= 1000`) の発火が窓の中の時刻になる。起点は `state.elapsedMs` で、復元 state ではその経過時刻が起点になる (実装の `state.elapsedMs + (MIN - INTERVAL) + rng() * (MAX - MIN)` と同じ)。rng は `createInitialGameState` ではなく GameScene 側にあるため、抽選はここで行う
+- `enemy.nextShootAt = elapsedMs + 初弾遅延` (`spawnEnemy`)。初弾遅延は新しい rng 抽選を足さず、射撃間隔の抽選値の割合を `FIRST_SHOT_DELAY_MIN/MAX` (1000-2000ms) の窓へ写して決めるため (割合から遅延への線形写像は純粋関数 `firstShotDelayFromRatio` が担い、rng は消費しない)、`spawnEnemy` の rng 消費回数・順序は従来通り
 - 無敵中はプレイヤー三角形を `alpha = 0.5 + 0.5 * sin(elapsedMs * 0.02)` で点滅
 
 ## 重力場
