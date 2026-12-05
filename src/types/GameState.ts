@@ -94,7 +94,7 @@ export type GameState = {
   microOffset: Vec2
   /** エリアごとの危険度スコア (danger.computeAreaDanger の結果) */
   dangerScores: number[]
-  /** エリアごとに「赤くなった時刻 (ms)」。赤でないエリアは null */
+  /** エリアごとに「現在のエポックが始まった時刻 (ms)」。赤でないエリアは null */
   redSince: (number | null)[]
   /** プレイヤーが赤エピソード (赤エリア滞在) の最中か。神回避ボーナスの 1 回性管理 */
   redEpisodeActive: boolean
