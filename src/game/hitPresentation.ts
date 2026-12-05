@@ -1,7 +1,7 @@
 import { areaRect } from './areas'
 import { clamp } from './collision'
 import { RED_GRACE_MS, type DangerSource } from './danger'
-import type { Vec2 } from '../types/GameState'
+import { VIEW_HEIGHT, VIEW_WIDTH, type Vec2 } from '../types/GameState'
 
 /**
  * ポイント6 (#25): 被弾確定瞬間の「接触の絵」を成立させる演出の純粋関数群。
@@ -194,10 +194,18 @@ export type HitCinematicCamera = {
 
 /**
  * シネマティックのカメラ変換 (純粋関数)。
- * focus (接触点) が画面中心 (viewCenter) へ来るようワールドレイヤーを
- * 拡大・平行移動する。position は「拡大したワールドが画面をはみ出して
- * 空白を見せない」範囲にクランプする (端の接触では focus が中心から
- * ずれるが、カラスが画面外へ出ることはない)。
+ * focus (接触点) が可視窓の中心 (viewCenter) へ来るようワールドレイヤーを
+ * 拡大・平行移動する。viewCenter / viewSize は「実際に見えている窓」を
+ * ワールドレイヤーの親座標で表したもので、横向きでは画面全体
+ * (中心 (400, 300)・大きさ 800×600)、縦向きではビューポートカメラの
+ * 横クロップで見えている矩形 (viewportCamera.cinematicViewFromViewport
+ * が導出する) を渡す。position は「拡大したワールド (全体は
+ * VIEW_WIDTH × VIEW_HEIGHT) が可視窓をはみ出して空白を見せない」範囲に
+ * クランプする (端の接触では focus が中心からずれるが、カラスが
+ * 可視窓の外へ出ることはない)。
+ *
+ * 横向き (窓 = 画面全体) では従来のクランプ範囲
+ * [viewSize * (1 - zoom), 0] と数値的に完全一致する。
  */
 export function hitCinematicCamera(
   focus: Vec2,
@@ -208,10 +216,14 @@ export function hitCinematicCamera(
   const zoom = hitCinematicZoom(progress)
   const rawX = viewCenter.x - focus.x * zoom
   const rawY = viewCenter.y - focus.y * zoom
+  // 可視窓の左端・上端 (親座標)。拡大したワールド全体がこの窓を覆い
+  // 続ける条件は x ∈ [left + viewSize.x - VIEW_WIDTH * zoom, left]
+  const viewLeft = viewCenter.x - viewSize.x / 2
+  const viewTop = viewCenter.y - viewSize.y / 2
   return {
     zoom,
-    x: clamp(rawX, viewSize.x * (1 - zoom), 0),
-    y: clamp(rawY, viewSize.y * (1 - zoom), 0),
+    x: clamp(rawX, viewLeft + viewSize.x - VIEW_WIDTH * zoom, viewLeft),
+    y: clamp(rawY, viewTop + viewSize.y - VIEW_HEIGHT * zoom, viewTop),
   }
 }
 
