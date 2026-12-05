@@ -1,5 +1,6 @@
-// 統合テストケース INT-01〜INT-21 (Issue #22、INT-16〜19 は #28、
-// INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線)
+// 統合テストケース INT-01〜INT-33 (Issue #22、INT-16〜19 は #28、
+// INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線、
+// INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -33,6 +34,39 @@ const sameSet = (a, b) =>
   JSON.stringify([...a].sort((x, y) => x - y)) === JSON.stringify([...b].sort((x, y) => x - y))
 
 export async function runIntegrationCases({ driver, server, check }) {
+  // INT-31 (#32) 用: 以後の全セッションで console error / warn と
+  // window error を収集する (ページ遷移を跨いで残るよう
+  // addScriptToEvaluateOnNewDocument で仕込む)
+  await driver.page.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.__consoleIssues = [];
+      const origError = console.error.bind(console);
+      const origWarn = console.warn.bind(console);
+      console.error = (...args) => { window.__consoleIssues.push('error: ' + args.map(String).join(' ')); origError(...args); };
+      console.warn = (...args) => { window.__consoleIssues.push('warn: ' + args.map(String).join(' ')); origWarn(...args); };
+      window.addEventListener('error', event => window.__consoleIssues.push('window error: ' + event.message));`,
+  })
+  // #32 用ヘルパー: 敵弾 id から論理座標を引く / キー入力でスキップを
+  // 駆動する / 無敵化なしで開始して本物の被弾 (赤エリア滞留) を通す
+  const posOf = (snap, id) => snap.enemyBulletPositions.find(p => p.id === id) ?? null
+  const dispatchKey = () =>
+    driver.page.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1' })); true`,
+    )
+  const startHitGame = async () => {
+    await driver.open(server.baseUrl)
+    await driver.start()
+    await driver.setInvincible(false)
+  }
+  const stepUntilHit = async (maxFrames = 600) => {
+    let s = await driver.snapshot()
+    let frames = 0
+    while (s.playerAlive && frames < maxFrames) {
+      await driver.step(2)
+      frames += 2
+      s = await driver.snapshot()
+    }
+    return s
+  }
   // ページを読み直してまっさらなゲームを開始する (無敵化込み)
   const freshGame = async () => {
     await driver.open(server.baseUrl)
@@ -509,5 +543,350 @@ export async function runIntegrationCases({ driver, server, check }) {
       approx(snapshot.hitDartTarget.x, expectedTarget.x) &&
       approx(snapshot.hitDartTarget.y, expectedTarget.y),
     `anchorBefore = ${JSON.stringify(dartBefore?.hitDartAnchor)}, after = ${JSON.stringify(snapshot.hitDartAnchor)}, targetBefore = ${JSON.stringify(dartBefore?.hitDartTarget)}, after = ${JSON.stringify(snapshot.hitDartTarget)}`,
+  )
+
+  // ============================================================ セッション H
+  // INT-22〜24・26〜30・32〜33 (#32): 被弾シネマティックの完全凍結 pair と
+  // 凍結弾決定の配線。シナリオは無敵化せず (setInvincible(false) で初期
+  // 無敵 2500ms を解除し)、中央エリアの滞留で本物の被弾を通す。
+  // 被弾は開始から約 1 秒 (赤グレース) で起き、敵の初回射撃
+  // (スポーン +1500ms) より前に収まるため、自動スポーンの干渉は小さい
+
+  // INT-22 (I-01/I-02): intercept で当たった移動弾とカラスが完全凍結する。
+  // 中央を横切る同速の移動弾 2 発 (M1 が先行) だけで赤を保つ: 1 発の
+  // 寄与は最大 2.65 で、締切 (赤化から 1000ms) までは先行弾の投影が
+  // セル内に残り続ける。締切予測位置がカラスに最も近いのは先行弾
+  await startHitGame()
+  const dartMovingId = await driver.injectBulletDirect({
+    x: 340,
+    y: 280,
+    vx: 60,
+    vy: 0,
+    lifespan: 60000,
+  })
+  await driver.injectBulletDirect({ x: 270, y: 280, vx: 60, vy: 0, lifespan: 60000 })
+  const farMovingId = await driver.injectBulletDirect({
+    x: 150,
+    y: 80,
+    vx: 150,
+    vy: 0,
+    lifespan: 60000,
+  })
+  snapshot = await stepUntilHit()
+  const frozenId = snapshot.hitCinematicFrozenBulletId
+  const frozenAtHit = posOf(snapshot, frozenId)
+  const farAtHit = posOf(snapshot, farMovingId)
+  const playerAtHit = { x: snapshot.playerX, y: snapshot.playerY }
+  const frozenTrailAtHit = snapshot.trailPointCounts[String(frozenId)] ?? -1
+  await driver.step(5)
+  const midSnapshot = await driver.snapshot()
+  const frozenTrailMid = midSnapshot.trailPointCounts[String(frozenId)] ?? -1
+  await driver.step(15)
+  snapshot = await driver.snapshot()
+  const frozenAfter = posOf(snapshot, frozenId)
+  const farAfter = posOf(snapshot, farMovingId)
+  check(
+    'INT-22 完全凍結 pair: intercept の移動弾が凍結弾になり、カラスと共にシネマティック中の座標が完全不変',
+    frozenId === dartMovingId &&
+      frozenAtHit !== null &&
+      frozenAfter !== null &&
+      frozenAfter.x === frozenAtHit.x &&
+      frozenAfter.y === frozenAtHit.y &&
+      snapshot.playerX === playerAtHit.x &&
+      snapshot.playerY === playerAtHit.y,
+    `frozenId = ${frozenId} (moving = ${dartMovingId}), frozenAtHit = ${JSON.stringify(frozenAtHit)}, after = ${JSON.stringify(frozenAfter)}`,
+  )
+
+  // INT-23 (I-03): 非凍結の移動弾はシネマティック中もスローモーション
+  // (x0.12) 分だけ進む。上のセッションの継続で、20 フレーム
+  // (実時間 333ms → ゲーム内 40ms) の前後差を見る
+  check(
+    'INT-23 非凍結弾のスローモーション: 20 フレームで vx x 0.12 相当 (約 6px) だけ進み、凍結弾との差が出る',
+    farAtHit !== null &&
+      farAfter !== null &&
+      Math.abs(farAfter.x - farAtHit.x - 6) < 2.5 &&
+      Math.abs(farAfter.y - farAtHit.y) < 3,
+    `dx = ${farAfter && farAtHit ? farAfter.x - farAtHit.x : 'n/a'}, dy = ${farAfter && farAtHit ? farAfter.y - farAtHit.y : 'n/a'}`,
+  )
+
+  // INT-32 (I-08): 凍結弾のトレイルには新規点が追加されない (既存点は
+  // 通常の減衰で消えていく)。非凍結の移動弾のトレイルは上限付近を保つ
+  check(
+    'INT-32 凍結弾トレイル: シネマティック中に凍結弾のトレイル点は増えず減衰で消え、非凍結弾の点は保たれる',
+    frozenTrailAtHit > 0 &&
+      frozenTrailMid <= frozenTrailAtHit &&
+      (snapshot.trailPointCounts[String(frozenId)] ?? -1) === 0 &&
+      (snapshot.trailPointCounts[String(farMovingId)] ?? 0) >= 8,
+    `frozen trail: hit = ${frozenTrailAtHit}, mid = ${frozenTrailMid}, after = ${snapshot.trailPointCounts[String(frozenId)]}, far = ${snapshot.trailPointCounts[String(farMovingId)]}`,
+  )
+
+  // INT-24 (I-04): clamped 経路。セル内に来る弾が無い配置は、中央エリアを
+  // 高速で落下し抜ける弾 (vy=+6000、1 フレームで 100px 進む) を毎フレーム
+  // 補充して作る: 実在弾はセル内に居て赤を保つ (実在 3 発 + 直下の接近で
+  // 3.35) が、締切時点の予測位置は最小の先読み (1 フレーム分) でも全て
+  // セル外 (下方) になるため計画は clamped になり、最寄り弾が凍結して
+  // パフも出る。vy を大きく取るのは、重力源の近傍通過で速度が揺れても
+  // 予測位置がセル内へ戻らないマージンを確保するため。
+  // step の delta は 24ms にする: 既定の 1000/60ms では猶予 1000ms が
+  // ちょうど 60 フレームに一致し、浮動小数の残差で締切直前の計画の
+  // 先読みがほぼ 0 になって「現在位置がセル内 = intercept」に化ける
+  // 退化が起きるため、締切がフレーム間に落ち、最後の計画フレームでも
+  // 先読みが 16ms 分 (落下 96px) 残る刻みを選ぶ
+  await startHitGame()
+  const streamIds = []
+  let dartSnapshot = null
+  let hitSnapshot = null
+  for (let i = 0; i < 400 && hitSnapshot === null; i++) {
+    for (const y of [160, 185, 210, 260, 310]) {
+      streamIds.push(
+        await driver.injectBulletDirect({ x: 430, y, vx: 0, vy: 6000, lifespan: 60000 }),
+      )
+    }
+    await driver.step(1, 24)
+    const s = await driver.snapshot()
+    if (dartSnapshot === null && s.hitDartTarget !== null) dartSnapshot = s
+    if (!s.playerAlive) hitSnapshot = s
+  }
+  const streamFrozenId = hitSnapshot?.hitCinematicFrozenBulletId ?? null
+  const streamFrozenAtHit = hitSnapshot ? posOf(hitSnapshot, streamFrozenId) : null
+  await driver.step(10)
+  snapshot = await driver.snapshot()
+  const streamFrozenAfter = posOf(snapshot, streamFrozenId)
+  check(
+    'INT-24 clamped の凍結: 計画は clamped で目標がセル下端の inset へ張り付き、被弾で最寄り弾が凍結してパフ (fizzle seed) が出る',
+    dartSnapshot !== null &&
+      dartSnapshot.hitDartMode === 'clamped' &&
+      Math.abs(dartSnapshot.hitDartTarget.y - ((560 * 2) / 3 - 16)) < 1e-6 &&
+      Math.abs(dartSnapshot.hitDartTarget.x - 430) < 25 &&
+      streamFrozenId !== null &&
+      streamIds.includes(streamFrozenId) &&
+      (hitSnapshot?.fizzleSeeds ?? []).includes(streamFrozenId) &&
+      streamFrozenAtHit !== null &&
+      streamFrozenAfter !== null &&
+      streamFrozenAfter.x === streamFrozenAtHit.x &&
+      streamFrozenAfter.y === streamFrozenAtHit.y,
+    `mode = ${dartSnapshot?.hitDartMode}, target = ${JSON.stringify(dartSnapshot?.hitDartTarget)}, frozen = ${streamFrozenId}, seeds = ${JSON.stringify(hitSnapshot?.fizzleSeeds)}`,
+  )
+
+  // INT-25 (I-06): plan = null 経路。計画窓 (締切前 350ms) の手前から
+  // 1 フレームで締切を跨ぐと、ダート計画が無いまま被弾が確定する。
+  // その場合の凍結弾は最寄り弾 (ここでは唯一の弾) で、凍結位相時刻は
+  // 被弾フレームの elapsedMs と一致する
+  await startHitGame()
+  const onlyBulletId = await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  await driver.step(25)
+  const beforeJump = await driver.snapshot()
+  await driver.step(1, 700)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-25 plan なし被弾: 計画が無いまま締切を跨いだ被弾では最寄り (唯一) の弾が凍結し、凍結位相は被弾フレームの elapsedMs と一致する',
+    beforeJump.hitDartTarget === null &&
+      !snapshot.playerAlive &&
+      snapshot.hitCinematicFrozenBulletId === onlyBulletId &&
+      snapshot.hitCinematicFrozenPhaseMs === snapshot.elapsedMs,
+    `before = target ${JSON.stringify(beforeJump.hitDartTarget)}, frozen = ${snapshot.hitCinematicFrozenBulletId} (only = ${onlyBulletId}), phase = ${snapshot.hitCinematicFrozenPhaseMs}, elapsed = ${snapshot.elapsedMs}`,
+  )
+
+  // INT-26 (I-07): 凍結弾は寿命を超過してもシネマティック中は除去されない。
+  // 寿命 1030ms の静止弾で被弾させ (被弾は約 1010ms)、その後ゲーム内
+  // 時間が寿命を過ぎても実弾に残ることを見る
+  await startHitGame()
+  const shortLifeId = await driver.injectBulletDirect({
+    x: 430,
+    y: 280,
+    vx: 0,
+    vy: 0,
+    lifespan: 1030,
+  })
+  for (let i = 0; i < 40; i++) {
+    await driver.step(5, 10)
+    snapshot = await driver.snapshot()
+    if (!snapshot.playerAlive) break
+  }
+  await driver.step(15)
+  await driver.step(15)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-26 凍結弾の寿命超過: 寿命 1030ms を過ぎたゲーム内時間でも凍結弾は除去されず残る',
+    snapshot.hitCinematicFrozenBulletId === shortLifeId &&
+      snapshot.elapsedMs > 1030 &&
+      snapshot.enemyBulletIds.includes(shortLifeId),
+    `elapsed = ${snapshot.elapsedMs}, frozen = ${snapshot.hitCinematicFrozenBulletId}, bullets = ${JSON.stringify(snapshot.enemyBulletIds)}`,
+  )
+
+  // INT-27 (I-09): スキップは 1000ms 未満の入力では効かず、1000ms 経過後の
+  // 入力で即ゲームオーバーになる
+  await startHitGame()
+  await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  snapshot = await stepUntilHit()
+  while ((snapshot.hitCinematicElapsedRealMs ?? 9999) < 500) {
+    await driver.step(5)
+    snapshot = await driver.snapshot()
+  }
+  await dispatchKey()
+  await driver.step(3)
+  snapshot = await driver.snapshot()
+  const notSkippedEarly =
+    !snapshot.gameOver && snapshot.hitCinematicFrozenPhaseMs !== null
+  while ((snapshot.hitCinematicElapsedRealMs ?? 0) < 1050 && !snapshot.gameOver) {
+    await driver.step(5)
+    snapshot = await driver.snapshot()
+  }
+  await dispatchKey()
+  await driver.step(3)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-27 スキップ境界: 1000ms 未満の入力ではシネマティックが続き、経過後の入力で即ゲームオーバーになる',
+    notSkippedEarly && snapshot.gameOver,
+    `notSkippedEarly = ${notSkippedEarly}, gameOver = ${snapshot.gameOver}`,
+  )
+
+  // INT-28 (I-10): 通常終了。5000ms 到達でゲームオーバーになり、その間
+  // 凍結 pair (カラス + 凍結弾) が再び動くフレームは無い。終了後は
+  // ゲーム内時間も止まる
+  await startHitGame()
+  const centerBulletId = await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  snapshot = await stepUntilHit()
+  const endFrozenId = snapshot.hitCinematicFrozenBulletId
+  const endFrozenPos = posOf(snapshot, endFrozenId)
+  const endPlayerPos = { x: snapshot.playerX, y: snapshot.playerY }
+  let pairStayedFrozen = endFrozenId === centerBulletId && endFrozenPos !== null
+  let framesToGameOver = 0
+  while (!snapshot.gameOver && framesToGameOver < 400) {
+    await driver.step(25)
+    framesToGameOver += 25
+    snapshot = await driver.snapshot()
+    const p = posOf(snapshot, endFrozenId)
+    if (
+      p === null ||
+      endFrozenPos === null ||
+      p.x !== endFrozenPos.x ||
+      p.y !== endFrozenPos.y ||
+      snapshot.playerX !== endPlayerPos.x ||
+      snapshot.playerY !== endPlayerPos.y
+    ) {
+      // ゲームオーバー確定フレームでは hitCinematic が解け snapshot の
+      // 座標が残るだけなので、pair の不動は「確定前」のサンプルで見る。
+      // 確定後に弾が消えている場合は不動の破れとは扱わない
+      if (!snapshot.gameOver) pairStayedFrozen = false
+    }
+  }
+  const elapsedAtGameOver = snapshot.elapsedMs
+  await driver.step(5)
+  snapshot = await driver.snapshot()
+  check(
+    'INT-28 通常終了: 約 300 フレーム (5000ms) でゲームオーバーになり、凍結 pair は最後まで動かず、終了後は時間も止まる',
+    pairStayedFrozen &&
+      framesToGameOver >= 275 &&
+      framesToGameOver <= 325 &&
+      snapshot.gameOver &&
+      snapshot.elapsedMs === elapsedAtGameOver,
+    `frames = ${framesToGameOver}, pairStayedFrozen = ${pairStayedFrozen}, elapsed = ${snapshot.elapsedMs} (at over: ${elapsedAtGameOver})`,
+  )
+
+  // INT-29 (I-13): シネマティック中のレイアウト切替でも凍結 id と凍結位相は
+  // 不変で、ズーム焦点は新幾何へ remap され、切替後は pair が静止し続ける
+  await startHitGame()
+  const switchBulletId = await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  snapshot = await stepUntilHit()
+  await driver.step(5)
+  const beforeSwitch = await driver.snapshot()
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  const expectedFocusAfter = beforeSwitch.hitCinematicFocus
+    ? remapPoint(beforeSwitch.hitCinematicFocus, PLAY, PORTRAIT_PLAY)
+    : null
+  const playerAfterSwitch = { x: snapshot.playerX, y: snapshot.playerY }
+  const frozenPosBeforeSwitch = posOf(beforeSwitch, switchBulletId)
+  await driver.step(10)
+  snapshot = await driver.snapshot()
+  const switchFrozenPos = posOf(snapshot, switchBulletId)
+  check(
+    'INT-29 シネマティック中の切替: 凍結 id・位相は不変、焦点は縦向きへ remap され、凍結弾 (旧座標のまま) とカラスは切替後も静止する',
+    beforeSwitch.hitCinematicFrozenBulletId === switchBulletId &&
+      snapshot.hitCinematicFrozenBulletId === switchBulletId &&
+      snapshot.hitCinematicFrozenPhaseMs === beforeSwitch.hitCinematicFrozenPhaseMs &&
+      expectedFocusAfter !== null &&
+      snapshot.hitCinematicFocus !== null &&
+      approx(snapshot.hitCinematicFocus.x, expectedFocusAfter.x) &&
+      approx(snapshot.hitCinematicFocus.y, expectedFocusAfter.y) &&
+      frozenPosBeforeSwitch !== null &&
+      switchFrozenPos !== null &&
+      switchFrozenPos.x === frozenPosBeforeSwitch.x &&
+      switchFrozenPos.y === frozenPosBeforeSwitch.y &&
+      snapshot.playerX === playerAfterSwitch.x &&
+      snapshot.playerY === playerAfterSwitch.y &&
+      !snapshot.gameOver,
+    `frozen = ${snapshot.hitCinematicFrozenBulletId}, phase = ${snapshot.hitCinematicFrozenPhaseMs} (before ${beforeSwitch.hitCinematicFrozenPhaseMs}), focus = ${JSON.stringify(snapshot.hitCinematicFocus)}, expectedFocus = ${JSON.stringify(expectedFocusAfter)}, frozenPos = ${JSON.stringify(switchFrozenPos)} (before ${JSON.stringify(frozenPosBeforeSwitch)}), player = (${snapshot.playerX}, ${snapshot.playerY}) (after switch ${playerAfterSwitch.x}, ${playerAfterSwitch.y})`,
+  )
+
+  // INT-33 (I-14 の切替→被弾の順序): 先に縦向きへ切り替えてから被弾して
+  // も、縦向き幾何のまま凍結が成立する (被弾→切替は INT-29)
+  await driver.open(server.baseUrl)
+  await driver.start()
+  await driver.setInvincible(false)
+  await driver.setLayout('portrait')
+  // 縦向きのセルは細く、静止弾が重力でセル外へ流れると赤が切れるため、
+  // 中央への静止弾を定期的に補充して赤を切らさない (凍結対象は補充した
+  // 弾のいずれかになる)
+  const portraitBulletIds = []
+  let portraitHit = null
+  for (let i = 0; i < 200 && portraitHit === null; i++) {
+    if (i % 10 === 0) {
+      portraitBulletIds.push(
+        await driver.injectBulletDirect({ x: 242, y: 373.5, ...STATIC }),
+      )
+    }
+    await driver.step(2)
+    const s = await driver.snapshot()
+    if (!s.playerAlive) portraitHit = s
+  }
+  snapshot = portraitHit ?? (await driver.snapshot())
+  check(
+    'INT-33 切替後の被弾: 縦向きへ切り替えてから中央エリアで被弾すると、その弾が凍結する',
+    snapshot.layoutId === 'portrait' &&
+      !snapshot.playerAlive &&
+      portraitBulletIds.includes(snapshot.hitCinematicFrozenBulletId),
+    `layout = ${snapshot.layoutId}, frozen = ${snapshot.hitCinematicFrozenBulletId} (bullets = ${JSON.stringify(portraitBulletIds)})`,
+  )
+
+  // INT-30 (I-17): 通常プレイ (ドット化経由) でも弾の軌道・危険度は不変。
+  // 静止弾 1 発の危険度は従来値 2.65、移動弾は vx x dt 通りに進む
+  await freshGame()
+  const area0 = areaCenter(0)
+  await driver.injectBulletDirect({ x: area0.x, y: area0.y, ...STATIC })
+  await driver.step(1)
+  snapshot = await driver.snapshot()
+  const dangerAtCenter = snapshot.dangerScores[0]
+  await driver.clearEnemyBullets()
+  const trajId = await driver.injectBulletDirect({
+    x: 200,
+    y: 100,
+    vx: 100,
+    vy: 0,
+    lifespan: 60000,
+  })
+  await driver.step(10)
+  snapshot = await driver.snapshot()
+  const trajPos = posOf(snapshot, trajId)
+  check(
+    'INT-30a 危険度の不変: エリア中心の静止弾 1 発の危険度は従来通り 2.65',
+    Math.abs(dangerAtCenter - 2.65) < 0.01,
+    `dangerScores[0] = ${dangerAtCenter}`,
+  )
+  check(
+    'INT-30b 軌道の不変: 通常プレイの移動弾は 10 フレームで vx x dt (約 16.7px) 通りに進む',
+    trajPos !== null && Math.abs(trajPos.x - 200 - 50 / 3) < 2.5 && Math.abs(trajPos.y - 100) < 2.5,
+    `pos = ${JSON.stringify(trajPos)}`,
+  )
+
+  // INT-31 (I-15): ここまでの全セッション (スモークは対象外) で
+  // console error / warn / window error が 1 件も出ていない
+  const consoleIssues =
+    (await driver.page.evaluate(`window.__consoleIssues ?? ['collector missing']`)) ?? []
+  check(
+    'INT-31 統合実行中の console error / warn と未捕捉例外が 0 件',
+    Array.isArray(consoleIssues) && consoleIssues.length === 0,
+    `issues = ${JSON.stringify(consoleIssues).slice(0, 400)}`,
   )
 }
