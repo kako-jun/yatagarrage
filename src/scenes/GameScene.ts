@@ -99,6 +99,18 @@ const ENEMY_FIRE_INTERVAL_MAX = 1500
  */
 export const FIRST_SHOT_DELAY_MIN_MS = 1000
 export const FIRST_SHOT_DELAY_MAX_MS = 2000
+/**
+ * 射撃間隔の抽選割合 ratio (0〜1) を初弾遅延 (ms) へ線形に写す純粋関数
+ * (#33)。ratio は spawnEnemy が射撃間隔の抽選値から導く割合で、この
+ * 関数は rng を消費しない (純粋計算のみ)。境界は ratio = 0 で
+ * FIRST_SHOT_DELAY_MIN_MS、ratio = 1 で FIRST_SHOT_DELAY_MAX_MS
+ */
+export function firstShotDelayFromRatio(ratio: number): number {
+return (
+FIRST_SHOT_DELAY_MIN_MS +
+ratio * (FIRST_SHOT_DELAY_MAX_MS - FIRST_SHOT_DELAY_MIN_MS)
+)
+}
 const BULLET_DEFAULT_LIFESPAN_MS = 6000
 const BULLET_DEFAULT_RADIUS = 4
 const ENEMY_RADIUS = 15
@@ -1504,11 +1516,10 @@ this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
 // (2 体目以降の敵の初弾もこの窓で決まる)。射撃間隔が長い敵ほど
 // 初弾も遅くなる相関が生じるが、敵ごとの「撃ち始める間合い」の
 // 個体差として一貫した写像になっている
-const firstShotDelayMs =
-FIRST_SHOT_DELAY_MIN_MS +
-((shootIntervalMs - ENEMY_FIRE_INTERVAL_MIN) /
-(ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)) *
-(FIRST_SHOT_DELAY_MAX_MS - FIRST_SHOT_DELAY_MIN_MS)
+const firstShotDelayMs = firstShotDelayFromRatio(
+(shootIntervalMs - ENEMY_FIRE_INTERVAL_MIN) /
+(ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
+)
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
