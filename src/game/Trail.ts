@@ -33,7 +33,11 @@ export class TrailLayer {
     this.trails.delete(id)
   }
 
-  /** 現在トレイルを持つエンティティ id の一覧 (統合テストの観測用) */
+  /**
+   * 最後に add されてから remove / clear されていないエンティティ id の一覧
+   * (統合テストの観測用)。点が全て減衰しきった後もキーは残るため、
+   * 「現在点を持つ id」とは限らない
+   */
   ids(): number[] {
     return [...this.trails.keys()]
   }

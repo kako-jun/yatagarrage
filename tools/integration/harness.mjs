@@ -31,6 +31,12 @@ export function resolveChromePath() {
   )
 }
 
+/**
+ * 空きポート番号を得る。確保 (listen → close) と実際の使用の間に
+ * 他プロセスが同じポートを取る TOCTOU レースがあるが、このハーネスは
+ * ローカル専用で同時実行も想定しないため、実害はほぼ無いとして許容する
+ * (競合した場合は listen エラーで即失敗し、誤動作にはならない)。
+ */
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = createServer()
