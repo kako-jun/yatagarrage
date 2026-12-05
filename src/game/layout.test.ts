@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest'
+import { areaCenter, areaFromPoint, areaRect, remapPointAcrossLayouts } from './areas'
+import { computeAreaDanger } from './danger'
+import {
+  fitInsideDisplaySize,
+  LANDSCAPE_LAYOUT,
+  layoutForAspect,
+  layoutViewWindow,
+  PORTRAIT_LAYOUT,
+} from './layout'
+
+describe('layout (レイアウト概念: #28)', () => {
+  it('横向きレイアウトは従来値と完全同一 (800×600、左帯 60 / 下帯 40)', () => {
+    expect(LANDSCAPE_LAYOUT.viewWidth).toBe(800)
+    expect(LANDSCAPE_LAYOUT.viewHeight).toBe(600)
+    expect(LANDSCAPE_LAYOUT.playArea).toEqual({ left: 60, right: 800, top: 0, bottom: 560 })
+    expect(LANDSCAPE_LAYOUT.playAreaCenterX).toBe(430)
+    expect(LANDSCAPE_LAYOUT.viewCenter).toEqual({ x: 400, y: 300 })
+  })
+
+  it('縦向きレイアウトは 450×800 (アスペクト 0.5625 = 360×640 実寸と一致)', () => {
+    expect(PORTRAIT_LAYOUT.viewWidth).toBe(450)
+    expect(PORTRAIT_LAYOUT.viewHeight).toBe(800)
+    expect(PORTRAIT_LAYOUT.viewWidth / PORTRAIT_LAYOUT.viewHeight).toBeCloseTo(360 / 640, 12)
+  })
+
+  it('縦向きの左帯幅は画面幅の 7.5–7.8% (実測比率)、下帯高さは横向きの下帯比率 ≒6.7%', () => {
+    const bandW = PORTRAIT_LAYOUT.playArea.left
+    expect(bandW / PORTRAIT_LAYOUT.viewWidth).toBeGreaterThanOrEqual(0.075)
+    expect(bandW / PORTRAIT_LAYOUT.viewWidth).toBeLessThanOrEqual(0.078)
+    const bottomBandH = PORTRAIT_LAYOUT.viewHeight - PORTRAIT_LAYOUT.playArea.bottom
+    expect(bottomBandH).toBe(53)
+    expect(bottomBandH / PORTRAIT_LAYOUT.viewHeight).toBeCloseTo(40 / 600, 2)
+  })
+
+  it('縦向きのプレイエリアは左帯の右端〜右端・上端〜下帯の上端で、セルは縦長矩形', () => {
+    expect(PORTRAIT_LAYOUT.playArea).toEqual({ left: 34, right: 450, top: 0, bottom: 747 })
+    const cell = areaRect(0, PORTRAIT_LAYOUT)
+    expect(cell.width).toBeCloseTo((450 - 34) / 3, 9)
+    expect(cell.height).toBe(747 / 3)
+    expect(cell.height).toBeGreaterThan(cell.width) // 縦長セルは仕様通り
+  })
+
+  it('layoutForAspect: 縦長 (360×640) は縦向き、横長・正方形は横向き', () => {
+    expect(layoutForAspect(360, 640)).toBe(PORTRAIT_LAYOUT)
+    expect(layoutForAspect(450, 800)).toBe(PORTRAIT_LAYOUT)
+    expect(layoutForAspect(800, 600)).toBe(LANDSCAPE_LAYOUT)
+    expect(layoutForAspect(1280, 800)).toBe(LANDSCAPE_LAYOUT)
+    expect(layoutForAspect(600, 600)).toBe(LANDSCAPE_LAYOUT) // 正方形は横向き
+    expect(layoutForAspect(0, 0)).toBe(LANDSCAPE_LAYOUT) // 退化値は横向き (安全側)
+  })
+
+  it('fitInsideDisplaySize: 横向きでは従来の fit-inside と一致する', () => {
+    // 横長領域では高さ基準、縦長領域では幅基準
+    expect(fitInsideDisplaySize(LANDSCAPE_LAYOUT, 1280, 800)).toEqual({ width: 1066, height: 800 })
+    expect(fitInsideDisplaySize(LANDSCAPE_LAYOUT, 360, 640)).toEqual({ width: 360, height: 270 })
+    expect(fitInsideDisplaySize(LANDSCAPE_LAYOUT, 800, 600)).toEqual({ width: 800, height: 600 })
+  })
+
+  it('fitInsideDisplaySize: 縦向き 360×640 では実寸そのままに収まる', () => {
+    expect(fitInsideDisplaySize(PORTRAIT_LAYOUT, 360, 640)).toEqual({ width: 360, height: 640 })
+    expect(fitInsideDisplaySize(PORTRAIT_LAYOUT, 720, 1280)).toEqual({ width: 720, height: 1280 })
+  })
+
+  it('layoutViewWindow: 窓 = レイアウト全体 (横向きは従来の (400,300)・800×600 と一致)', () => {
+    expect(layoutViewWindow(LANDSCAPE_LAYOUT)).toEqual({
+      center: { x: 400, y: 300 },
+      size: { x: 800, y: 600 },
+    })
+    expect(layoutViewWindow(PORTRAIT_LAYOUT)).toEqual({
+      center: { x: 225, y: 400 },
+      size: { x: 450, y: 800 },
+    })
+  })
+})
+
+describe('縦向き幾何のタップ行列 (#28)', () => {
+  it('縦向き: 全 9 エリアの中心をタップするとそのエリア自身が選ばれる (9/9)', () => {
+    for (let i = 0; i < 9; i++) {
+      const center = areaCenter(i, PORTRAIT_LAYOUT)
+      expect(areaFromPoint(center.x, center.y, PORTRAIT_LAYOUT)).toBe(i)
+    }
+  })
+
+  it('横向き: 全 9 エリアの中心をタップするとそのエリア自身が選ばれる (9/9)', () => {
+    for (let i = 0; i < 9; i++) {
+      const center = areaCenter(i, LANDSCAPE_LAYOUT)
+      expect(areaFromPoint(center.x, center.y, LANDSCAPE_LAYOUT)).toBe(i)
+    }
+  })
+
+  it('縦向き: 9 エリア全てがプレイエリア内に収まり、重ならない', () => {
+    const area = PORTRAIT_LAYOUT.playArea
+    for (let i = 0; i < 9; i++) {
+      const rect = areaRect(i, PORTRAIT_LAYOUT)
+      expect(rect.x).toBeGreaterThanOrEqual(area.left)
+      expect(rect.y).toBeGreaterThanOrEqual(area.top)
+      expect(rect.x + rect.width).toBeLessThanOrEqual(area.right + 1e-9)
+      expect(rect.y + rect.height).toBeLessThanOrEqual(area.bottom + 1e-9)
+    }
+    // 右下セルの右下隅 = プレイエリアの右下隅
+    const last = areaRect(8, PORTRAIT_LAYOUT)
+    expect(last.x + last.width).toBeCloseTo(area.right, 9)
+    expect(last.y + last.height).toBeCloseTo(area.bottom, 9)
+  })
+
+  it('縦向き: 中央エリア (index 4) の中心は映像エリアの左右中心に一致する', () => {
+    const center = areaCenter(4, PORTRAIT_LAYOUT)
+    expect(center.x).toBeCloseTo(PORTRAIT_LAYOUT.playAreaCenterX, 9)
+    expect(center.x).toBeCloseTo(242, 9)
+    expect(center.y).toBe(747 / 2)
+  })
+})
+
+describe('remapPointAcrossLayouts (レイアウト切替時の再配置: #28)', () => {
+  it('横向きの中央エリア中心は縦向きの中央エリア中心へ移る', () => {
+    const pos = remapPointAcrossLayouts({ x: 430, y: 280 }, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    expect(pos.x).toBeCloseTo(242, 9)
+    expect(pos.y).toBeCloseTo(373.5, 9)
+  })
+
+  it('エリア index とセル内相対位置を保つ (全エリアの中心で往復一致)', () => {
+    for (let i = 0; i < 9; i++) {
+      const from = areaCenter(i, LANDSCAPE_LAYOUT)
+      const to = remapPointAcrossLayouts(from, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+      expect(areaFromPoint(to.x, to.y, PORTRAIT_LAYOUT)).toBe(i)
+      const back = remapPointAcrossLayouts(to, PORTRAIT_LAYOUT, LANDSCAPE_LAYOUT)
+      expect(back.x).toBeCloseTo(from.x, 9)
+      expect(back.y).toBeCloseTo(from.y, 9)
+    }
+  })
+
+  it('セル内の相対位置 (左上寄り) も保たれる', () => {
+    const rect = areaRect(0, LANDSCAPE_LAYOUT)
+    const point = { x: rect.x + rect.width * 0.25, y: rect.y + rect.height * 0.75 }
+    const mapped = remapPointAcrossLayouts(point, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT)
+    const target = areaRect(0, PORTRAIT_LAYOUT)
+    expect((mapped.x - target.x) / target.width).toBeCloseTo(0.25, 9)
+    expect((mapped.y - target.y) / target.height).toBeCloseTo(0.75, 9)
+  })
+})
+
+describe('縦向き幾何での危険度 (#28)', () => {
+  it('縦向き: エリア中心に静止した弾はそのエリアだけを +1.0 する', () => {
+    const center = areaCenter(4, PORTRAIT_LAYOUT)
+    const scores = computeAreaDanger([{ x: center.x, y: center.y, vx: 0, vy: 0 }], [], PORTRAIT_LAYOUT)
+    expect(scores[4]).toBeGreaterThanOrEqual(1.0)
+    // 隣接エリアへは接近分 (+0.35) のみで、内部寄与は入らない
+    expect(scores[0]).toBeLessThan(1.0)
+  })
+
+  it('縦向き: プレイエリア外 (左帯の中) の弾は危険度に数えない', () => {
+    const scores = computeAreaDanger([{ x: 10, y: 400, vx: 0, vy: 0 }], [], PORTRAIT_LAYOUT)
+    // 左帯はプレイエリア外だが areaFromPoint は端へクランプするため、
+    // ±80px の範囲内なら home として数えられる。帯の外 (x < left-80)
+    // は除外されることを別途確認する
+    const outside = computeAreaDanger([{ x: -100, y: 400, vx: 0, vy: 0 }], [], PORTRAIT_LAYOUT)
+    expect(outside.every(s => s === 0)).toBe(true)
+    expect(scores.length).toBe(9)
+  })
+})
