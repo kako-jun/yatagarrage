@@ -79,6 +79,14 @@ type Vec2,
 } from '../types/GameState'
 
 const ENEMY_SPAWN_INTERVAL_MS = 1000
+/**
+ * 初回敵スポーン時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
+ * 開幕の時間軸が毎回固定だった問題への仕様変更で、出現位置・パターンと
+ * 同様に初回スポーン時刻も毎回変わるようにする。2 体目以降のスポーン
+ * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない
+ */
+export const FIRST_ENEMY_SPAWN_TIME_MIN_MS = 2000
+export const FIRST_ENEMY_SPAWN_TIME_MAX_MS = 3000
 const ENEMY_FALL_SPEED_MIN = 100
 const ENEMY_FALL_SPEED_MAX = 200
 const ENEMY_FIRE_INTERVAL_MIN = 800
@@ -296,6 +304,21 @@ this.selectArea(index)
 
 initWithState(state: GameState): void {
 this.state = state
+// 開幕タイムラインのランダム化 (#33): 初回スポーン時刻を
+// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。スポーンの
+// ゲートは elapsedMs - enemySpawnAt >= ENEMY_SPAWN_INTERVAL_MS なので、
+// 抽選した初回スポーン時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
+// enemySpawnAt に入れる (復元 state では elapsedMs を起点にする。
+// nextScoreAt 等の他の初期時刻と同じ流儀)。
+// 抽選をここで行う理由: rng は GameScene 側にしか無く、
+// createInitialGameState は rng を持たない純粋な初期状態生成として
+// 保ちたいため (その enemySpawnAt = 1500 はここで上書きされる仮の値)。
+// rng 消費はゲーム開始時にこの 1 回だけで、spawnEnemy 内の既存の抽選
+// (vy → 候補 x → patternId → 射撃間隔) の回数・順序は変えない
+state.enemySpawnAt =
+state.elapsedMs +
+(FIRST_ENEMY_SPAWN_TIME_MIN_MS - ENEMY_SPAWN_INTERVAL_MS) +
+this.rng() * (FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
 this.scheduled = []
 this.nextEntityId = 1
 state.selectedArea = areaFromPoint(state.player.x, state.player.y)
