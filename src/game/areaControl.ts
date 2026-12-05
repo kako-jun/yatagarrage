@@ -367,6 +367,47 @@ export function hoverSwayOffset(elapsedMs: number): Vec2 {
 }
 
 /**
+ * 長距離移動ボーナス (#25 ポイント7): 1 回の移動で 2 マス以上動いたら付与。
+ * 距離はチェビシェフ距離 (縦・横の差の大きい方) で測る: 斜め 2 マスは
+ * 実際に約 2.8 マス分の移動であり長距離として数える一方、斜め 1 マス
+ * (実距離約 1.4 マス) はマンハッタン距離 >= 2 だと誤って数えてしまうため、
+ * 「2 マス以上」を素直に表すチェビシェフを採用した。
+ */
+export const LONG_MOVE_MIN_CHEBYSHEV = 2
+/**
+ * ボーナス値: 神回避 +50 (危険を抜けた報酬) より小さく、生存 10/秒の
+ * 3 秒分。長距離移動は神回避の「ついで」に起きることも多いため、
+ * 単独で神回避を超えない値に抑えた
+ */
+export const LONG_MOVE_BONUS = 30
+
+/** 2 エリア間のチェビシェフ距離 (マス数) */
+export function areaChebyshevDistance(a: number, b: number): number {
+  const dc = Math.abs((a % 3) - (b % 3))
+  const dr = Math.abs(Math.floor(a / 3) - Math.floor(b / 3))
+  return Math.max(dc, dr)
+}
+
+/**
+ * 長距離移動ボーナスの評価 (純粋関数)。目的地ベースで判定するため、
+ * 経路の形 (直行・迂回) には一切依存しない (#25 ポイント8 との整合)。
+ *
+ * 稼ぎ対策: 出発エリアが選択時点で赤 (危険) の場合に限る。危険の無い
+ * 長距離往復では一切付かず、付くのは「赤から大胆に逃げる」移動だけ。
+ * さらに付与は目的地への到達時点 (GameScene 側) に限るため、選択の
+ * 連打や途中での引き返しでは稼げない。クールダウンは設けない:
+ * 赤エリアに居続けること自体が被弾リスクであり、追加の縛りは不要と判断した
+ */
+export function evaluateLongMoveBonus(
+  fromArea: number,
+  toArea: number,
+  originDangerous: boolean,
+): number {
+  if (!originDangerous) return 0
+  return areaChebyshevDistance(fromArea, toArea) >= LONG_MOVE_MIN_CHEBYSHEV ? LONG_MOVE_BONUS : 0
+}
+
+/**
  * エリア内マイクロ回避: エリア中心付近の候補点のうち、弾道から最も
  * 遠いオフセット (中心からの相対 px) を返す。
  */

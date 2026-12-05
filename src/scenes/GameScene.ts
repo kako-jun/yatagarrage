@@ -11,6 +11,7 @@ areaRect,
 } from '../game/areas'
 import {
 effectiveTransitOffset,
+evaluateLongMoveBonus,
 hoverSwayOffset,
 pickMicroOffset,
 pickTransitOffset,
@@ -187,6 +188,9 @@ private hitDartPlan: HitDartPlan | null = null
 private hitDartAnchor: Vec2 | null = null
 /** 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点 */
 private hitCinematic: { elapsedRealMs: number; focus: Vec2; skipRequested: boolean } | null = null
+/** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
+private pendingLongMove: { fromArea: number; toArea: number; originDangerous: boolean } | null =
+null
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
@@ -296,6 +300,7 @@ this.hitDartAnchor = null
 // ネットが走る点は変わらない)
 this.nextFizzleCheckAt = state.elapsedMs
 this.hitCinematic = null
+this.pendingLongMove = null
 this.worldLayer.scale.set(1)
 this.worldLayer.position.set(0, 0)
 state.newsPriority = null
@@ -495,6 +500,14 @@ this.hitDartPlan = null
 this.hitDartAnchor = null
 // 神回避ボーナスはここでは付けない。選択の連打で稼げてしまうため、
 // 実際に危険エリアの外へ出た時点で updateDanger が付与する
+// 長距離移動ボーナス (#25 ポイント7) も同じ考え方で、ここでは
+// 出発エリアとその危険度だけを記録し、付与は到達時に行う
+const fromArea = areaFromPoint(player.x, player.y)
+this.pendingLongMove = {
+fromArea,
+toArea: index,
+originDangerous: isDangerous(this.state.dangerScores[fromArea] ?? 0),
+}
 this.state.selectedArea = index
 this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
@@ -615,6 +628,21 @@ player.y += (dy / dist) * move
 
 player.x = clamp(player.x, PLAY_AREA_LEFT + player.radius, PLAY_AREA_RIGHT - player.radius)
 player.y = clamp(player.y, PLAY_AREA_TOP + player.radius, PLAY_AREA_BOTTOM - player.radius)
+
+// 長距離移動ボーナスの到達判定 (#25 ポイント7): 経路が尽きたフレームで
+// 目的地エリアに居れば評価する。途中で別の選択をすれば pending は
+// 上書きされるため、引き返しや連打では付かない
+if (this.pendingLongMove !== null && this.state.path.length === 0) {
+const pending = this.pendingLongMove
+this.pendingLongMove = null
+if (areaFromPoint(player.x, player.y) === pending.toArea) {
+const bonus = evaluateLongMoveBonus(pending.fromArea, pending.toArea, pending.originDangerous)
+if (bonus > 0) {
+this.state.score += bonus
+this.setNews(`長距離移動\n再配置ボーナス +${bonus}`, 2200)
+}
+}
+}
 
 // 実効速度を書き戻す: 自動移動 (経路追従・マイクロ回避とも) は位置を
 // 直接書き換えるため、このままでは player.vx/vy が常に 0 になり、
