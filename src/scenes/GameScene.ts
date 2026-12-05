@@ -32,7 +32,13 @@ import {
 hitDartPosition,
 planHitDart,
 type HitDartPlan,
+hitCinematicCamera,
+hitCinematicCanSkip,
+hitCinematicFinished,
+HIT_CINEMATIC_DURATION_MS,
+HIT_CINEMATIC_SLOWMO_FACTOR,
 } from '../game/hitPresentation'
+import { playHitSound } from '../game/hitSound'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
@@ -149,6 +155,8 @@ private input: Input
 private gravity: GravityField
 private spawnGuard = new SpawnGuard()
 private background = new AerialBackground()
+/** カメラ演出用レイヤー: 背景とプレイ層を包み、シネマティックのズームはここへ適用する (UI 層は包まない) */
+private worldLayer = new Container()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
 private trailLayer = new TrailLayer()
@@ -177,6 +185,8 @@ private transitSampleAt = 0
 /** 被弾演出ダート (#25 ポイント6): 現在の計画と開始位置アンカー */
 private hitDartPlan: HitDartPlan | null = null
 private hitDartAnchor: Vec2 | null = null
+/** 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点 */
+private hitCinematic: { elapsedRealMs: number; focus: Vec2; skipRequested: boolean } | null = null
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
@@ -199,8 +209,9 @@ this.input = new Input()
 // 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
 this.gravity = new GravityField({ showMarkers: false })
 
-this.addChild(this.background.container)
-this.addChild(this.playLayer)
+this.addChild(this.worldLayer)
+this.worldLayer.addChild(this.background.container)
+this.worldLayer.addChild(this.playLayer)
 this.playLayer.addChild(this.gridGraphics)
 this.playLayer.addChild(this.trailLayer.container)
 this.playLayer.addChild(this.gravity.container)
@@ -214,6 +225,14 @@ this.addChild(this.uiLayer)
 this.input.attachPointer(this, VIEW_WIDTH, VIEW_HEIGHT)
 this.input.onAction(action => {
 if (!this.state || this.state.gameOver) return
+if (this.hitCinematic !== null) {
+// シネマティック中の入力はエリア選択にしない。最小時間経過後の
+// 任意入力はスキップとして扱う (#25)
+if (hitCinematicCanSkip(this.hitCinematic.elapsedRealMs)) {
+this.hitCinematic.skipRequested = true
+}
+return
+}
 // UI 帯 (L 字の左帯・下帯) へのタップはエリア選択にしない。
 // プレイエリアの矩形の外側は無視する
 if (
@@ -230,6 +249,12 @@ this.selectArea(areaFromPoint(action.x, action.y))
 // テンキー / 数字キー: キーの数字 = エリア表示番号
 window.addEventListener('keydown', event => {
 if (!this.visible ||!this.state || this.state.gameOver) return
+if (this.hitCinematic !== null) {
+if (hitCinematicCanSkip(this.hitCinematic.elapsedRealMs)) {
+this.hitCinematic.skipRequested = true
+}
+return
+}
 const index = areaIndexFromKeyCode(event.code)
 if (index!== null) {
 event.preventDefault()
@@ -270,6 +295,9 @@ this.hitDartAnchor = null
 // 統一する (0 でも elapsedMs でも、復元直後の初回フレームに長期
 // ネットが走る点は変わらない)
 this.nextFizzleCheckAt = state.elapsedMs
+this.hitCinematic = null
+this.worldLayer.scale.set(1)
+this.worldLayer.position.set(0, 0)
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
@@ -285,8 +313,29 @@ this.setNews('八咫烏\n会場上空に出現', 3500)
 
 update(ticker: Ticker): void {
 if (!this.state) return
-const deltaMs = ticker.deltaMS
+const realDeltaMs = ticker.deltaMS
 if (this.state.gameOver) return
+
+// 被弾シネマティック (#25 ポイント6拡張): 実時間で 5 秒数え、
+// ゲーム内時間はスローモーション倍率で進める。終了 (またはスキップ)
+// で初めてゲームオーバーにする。判定は既に確定済みで、ここは演出のみ
+if (this.hitCinematic !== null) {
+this.hitCinematic.elapsedRealMs += realDeltaMs
+if (this.hitCinematic.skipRequested || hitCinematicFinished(this.hitCinematic.elapsedRealMs)) {
+this.finishHitCinematic()
+return
+}
+const cam = hitCinematicCamera(
+this.hitCinematic.focus,
+this.hitCinematic.elapsedRealMs / HIT_CINEMATIC_DURATION_MS,
+{ x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 },
+{ x: VIEW_WIDTH, y: VIEW_HEIGHT },
+)
+this.worldLayer.scale.set(cam.zoom)
+this.worldLayer.position.set(cam.x, cam.y)
+}
+const deltaMs =
+this.hitCinematic !== null ? realDeltaMs * HIT_CINEMATIC_SLOWMO_FACTOR : realDeltaMs
 
 this.state.elapsedMs += deltaMs
 
@@ -306,9 +355,46 @@ this.drawGrid()
 this.updateNewsAndCaptions()
 this.updateUI()
 
-if (!this.state.player.alive &&!this.state.gameOver) {
+if (!this.state.player.alive &&!this.state.gameOver && this.hitCinematic === null) {
 this.state.gameOver = true
 this.onGameOver?.(this.state.score)
+}
+}
+
+/** シネマティック終了: カメラを戻し、ゲームオーバー画面へ進む */
+private finishHitCinematic(): void {
+if (!this.state) return
+this.hitCinematic = null
+this.worldLayer.scale.set(1)
+this.worldLayer.position.set(0, 0)
+this.state.gameOver = true
+this.onGameOver?.(this.state.score)
+}
+
+/**
+ * シネマティック開始 (playerHit が初めて立ったフレームで 1 回だけ)。
+ * 被弾音を接触の瞬間に鳴らし、フォールバック (clamped / burst) では
+ * カラスの位置に花火のパフを出して接触の絵を補う
+ */
+private startHitCinematic(plan: HitDartPlan | null): void {
+if (!this.state) return
+const state = this.state
+playHitSound()
+if (plan !== null && plan.mode !== 'intercept') {
+const bullet = state.enemyBullets.find(b => b.id === plan.bulletId)
+this.fizzleLayer.spawn(
+state.player.x,
+state.player.y,
+bullet?.color ?? COLORS.enemyBullet,
+bullet?.size ?? 6,
+bullet?.id ?? 9999,
+state.elapsedMs,
+)
+}
+this.hitCinematic = {
+elapsedRealMs: 0,
+focus: { x: state.player.x, y: state.player.y },
+skipRequested: false,
 }
 }
 
@@ -626,8 +712,12 @@ state.score += ESCAPE_BONUS
 this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
 if (result.playerHit) {
+const plan = this.hitDartPlan
 this.hitDartPlan = null
 this.hitDartAnchor = null
+if (state.player.alive) {
+this.startHitCinematic(plan)
+}
 state.player.alive = false
 } else {
 // 被弾演出ダートの計画 (#25 ポイント6): 判定には一切触れず、
@@ -1302,7 +1392,7 @@ if (!this.state) return
 const state = this.state
 const player = state.player
 
-if (player.alive) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
+if (player.alive || this.hitCinematic !== null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
 for (const enemy of state.enemies) {
 this.trailLayer.add(enemy.id, enemy.x, enemy.y, COLORS.enemy, 4)
 }
@@ -1314,7 +1404,7 @@ this.fizzleLayer.update(state.elapsedMs)
 
 const g = this.entityGraphics
 g.clear()
-if (player.alive) {
+if (player.alive || this.hitCinematic !== null) {
 this.drawCrow(g, state.elapsedMs)
 }
 for (const enemy of state.enemies) {

@@ -156,3 +156,69 @@ export function hitDartPosition(start: Vec2, target: Vec2, startMs: number, dead
     y: start.y + (target.y - start.y) * eased,
   }
 }
+
+// ------------------------------------------------------------------
+// 被弾シネマティック (#25 ポイント6拡張): 判定後の演出専用の純粋関数群。
+// 判定の意味論・タイミングには一切関与しない (全部、playerHit が立った後)。
+// ------------------------------------------------------------------
+
+/** シネマティックの長さ (実時間 ms)。この間ゲームオーバー画面は出さない */
+export const HIT_CINEMATIC_DURATION_MS = 5000
+/** スローモーションの時間倍率 (実時間 1ms → ゲーム内時間 0.12ms) */
+export const HIT_CINEMATIC_SLOWMO_FACTOR = 0.12
+/** ズームの最大倍率。カラス (半径 12px) と当たった弾が十分読み取れる大きさ */
+export const HIT_CINEMATIC_ZOOM_MAX = 2.6
+/**
+ * スキップ可能になるまでの最小経過 (実時間 ms)。接触と音とズームの
+ * 入りだけは必ず見せるための下限で、これを過ぎたら任意入力で即座に
+ * ゲームオーバー画面へ進める (最も煩くない選択として採用)
+ */
+export const HIT_CINEMATIC_SKIP_MIN_MS = 1000
+
+/** ズーム倍率のイージング: ease-out 四次 (速い初速 → 減速して収まる) */
+export function hitCinematicZoom(progress: number): number {
+  const p = clamp(progress, 0, 1)
+  const eased = 1 - Math.pow(1 - p, 4)
+  return 1 + (HIT_CINEMATIC_ZOOM_MAX - 1) * eased
+}
+
+export type HitCinematicCamera = {
+  /** ワールドレイヤーへ適用する拡大率 */
+  zoom: number
+  /** ワールドレイヤーの position (px)。focus が画面中心へ来るよう引いた値 */
+  x: number
+  y: number
+}
+
+/**
+ * シネマティックのカメラ変換 (純粋関数)。
+ * focus (接触点) が画面中心 (viewCenter) へ来るようワールドレイヤーを
+ * 拡大・平行移動する。position は「拡大したワールドが画面をはみ出して
+ * 空白を見せない」範囲にクランプする (端の接触では focus が中心から
+ * ずれるが、カラスが画面外へ出ることはない)。
+ */
+export function hitCinematicCamera(
+  focus: Vec2,
+  progress: number,
+  viewCenter: Vec2,
+  viewSize: Vec2,
+): HitCinematicCamera {
+  const zoom = hitCinematicZoom(progress)
+  const rawX = viewCenter.x - focus.x * zoom
+  const rawY = viewCenter.y - focus.y * zoom
+  return {
+    zoom,
+    x: clamp(rawX, viewSize.x * (1 - zoom), 0),
+    y: clamp(rawY, viewSize.y * (1 - zoom), 0),
+  }
+}
+
+/** スキップ入力を受け付けるか (最小時間経過後のみ) */
+export function hitCinematicCanSkip(elapsedRealMs: number): boolean {
+  return elapsedRealMs >= HIT_CINEMATIC_SKIP_MIN_MS
+}
+
+/** シネマティックが終了したか (実時間ベース) */
+export function hitCinematicFinished(elapsedRealMs: number): boolean {
+  return elapsedRealMs >= HIT_CINEMATIC_DURATION_MS
+}
