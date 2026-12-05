@@ -288,6 +288,155 @@ describe('hitCinematicZoom / hitCinematicCamera (被弾シネマティック: #2
   })
 })
 
+describe('hitCinematicCamera (可視窓基準の一般化: #25 縦向きシネマティック)', () => {
+  // 縦向き 360x640・カメラ中心 260 の窓 (viewportCamera の裏取りと同一):
+  // 左端 91.25、幅 337.5、高さ 600 (縦はクロップなし)
+  const WIN_CENTER = { x: 260, y: 300 }
+  const WIN_SIZE = { x: 337.5, y: 600 }
+  const WIN_LEFT = WIN_CENTER.x - WIN_SIZE.x / 2 // 91.25
+  const WIN_TOP = WIN_CENTER.y - WIN_SIZE.y / 2 // 0
+
+  it('窓の中央 focus は窓中心へ一致する (focus·zoom + position = viewCenter)', () => {
+    const focus = { x: WIN_CENTER.x, y: WIN_CENTER.y }
+    const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+    expect(cam.zoom).toBeCloseTo(HIT_CINEMATIC_ZOOM_MAX, 10)
+    expect(focus.x * cam.zoom + cam.x).toBeCloseTo(WIN_CENTER.x, 9)
+    expect(focus.y * cam.zoom + cam.y).toBeCloseTo(WIN_CENTER.y, 9)
+  })
+
+  it('窓がオフセットしていても、クランプが効かない focus は窓中心 (画面中心ではない) へ一致する', () => {
+    // 窓中心 x=260 は画面中心 400 ではない。寄せ先が画面全体基準だと
+    // この一致は崩れる (縦向きでカラスが窓外へ押し出された不具合の回帰固定)
+    expect(WIN_CENTER.x).not.toBe(400)
+    for (const focus of [
+      { x: 300, y: 200 },
+      { x: 200, y: 400 },
+      { x: 350, y: 300 },
+    ]) {
+      const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+      expect(focus.x * cam.zoom + cam.x).toBeCloseTo(WIN_CENTER.x, 9)
+      expect(focus.y * cam.zoom + cam.y).toBeCloseTo(WIN_CENTER.y, 9)
+    }
+    // 途中ズーム (progress 0.5 → zoom 2.5) でも同じ窓中心へ一致する
+    const mid = hitCinematicCamera({ x: 300, y: 200 }, 0.5, WIN_CENTER, WIN_SIZE)
+    expect(mid.zoom).toBeCloseTo(2.5, 10)
+    expect(300 * mid.zoom + mid.x).toBeCloseTo(WIN_CENTER.x, 9)
+    expect(200 * mid.zoom + mid.y).toBeCloseTo(WIN_CENTER.y, 9)
+  })
+
+  it('窓内の focus の掃引: クランプが効かない範囲では全て窓中心へ一致する', () => {
+    // x は窓の全幅、y はクランプが効かない中央帯を掃引する
+    for (const fx of [WIN_LEFT, 150, WIN_CENTER.x, 350, WIN_LEFT + WIN_SIZE.x]) {
+      for (const fy of [150, 300, 450]) {
+        const focus = { x: fx, y: fy }
+        const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+        expect(focus.x * cam.zoom + cam.x).toBeCloseTo(WIN_CENTER.x, 9)
+        expect(focus.y * cam.zoom + cam.y).toBeCloseTo(WIN_CENTER.y, 9)
+      }
+    }
+  })
+
+  it('左端 focus では position が窓左端へクランプされ、focus は窓の左端に残る', () => {
+    const focus = { x: 0, y: 300 }
+    const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+    // クランプ上限は画面全体基準の 0 ではなく窓左端 (91.25)
+    expect(cam.x).toBe(WIN_LEFT)
+    const screenX = focus.x * cam.zoom + cam.x
+    expect(screenX).toBe(WIN_LEFT)
+    expect(screenX).toBeGreaterThanOrEqual(WIN_LEFT)
+    expect(screenX).toBeLessThanOrEqual(WIN_LEFT + WIN_SIZE.x)
+    // 拡大ワールドは窓を覆い続ける (左端一致・右端は窓右端以上)
+    expect(cam.x).toBeLessThanOrEqual(WIN_LEFT)
+    expect(cam.x + 800 * cam.zoom).toBeGreaterThanOrEqual(WIN_LEFT + WIN_SIZE.x)
+  })
+
+  it('右端 focus では position が窓基準の下限へクランプされ、focus は窓の右端に残る', () => {
+    const focus = { x: 800, y: 300 }
+    const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+    // 下限 = 窓左端 + 窓幅 - 拡大ワールド幅 (窓の左端・幅を基準にする)
+    expect(cam.x).toBeCloseTo(WIN_LEFT + WIN_SIZE.x - 800 * cam.zoom, 9)
+    const screenX = focus.x * cam.zoom + cam.x
+    expect(screenX).toBeCloseTo(WIN_LEFT + WIN_SIZE.x, 9)
+    expect(screenX).toBeGreaterThanOrEqual(WIN_LEFT)
+    expect(screenX).toBeLessThanOrEqual(WIN_LEFT + WIN_SIZE.x)
+    // 拡大ワールドは窓を覆い続ける (右端一致・左端は窓左端以下)
+    expect(cam.x + 800 * cam.zoom).toBeCloseTo(WIN_LEFT + WIN_SIZE.x, 9)
+    expect(cam.x).toBeLessThanOrEqual(WIN_LEFT)
+  })
+
+  it('端 focus の掃引: position は常に窓基準のクランプ範囲内、拡大ワールドが窓を覆い、focus は窓内に残る', () => {
+    const corners = [
+      { x: 0, y: 0 },
+      { x: 800, y: 0 },
+      { x: 0, y: 600 },
+      { x: 800, y: 600 },
+      { x: 0, y: 300 },
+      { x: 800, y: 300 },
+    ]
+    for (const focus of corners) {
+      const cam = hitCinematicCamera(focus, 1, WIN_CENTER, WIN_SIZE)
+      expect(cam.x).toBeGreaterThanOrEqual(WIN_LEFT + WIN_SIZE.x - 800 * cam.zoom)
+      expect(cam.x).toBeLessThanOrEqual(WIN_LEFT)
+      expect(cam.y).toBeGreaterThanOrEqual(WIN_TOP + WIN_SIZE.y - 600 * cam.zoom)
+      expect(cam.y).toBeLessThanOrEqual(WIN_TOP)
+      const screenX = focus.x * cam.zoom + cam.x
+      const screenY = focus.y * cam.zoom + cam.y
+      expect(screenX).toBeGreaterThanOrEqual(WIN_LEFT)
+      expect(screenX).toBeLessThanOrEqual(WIN_LEFT + WIN_SIZE.x)
+      expect(screenY).toBeGreaterThanOrEqual(WIN_TOP)
+      expect(screenY).toBeLessThanOrEqual(WIN_TOP + WIN_SIZE.y)
+    }
+  })
+
+  it('横向き窓 (800x600 全体) では従来クランプ [viewSize·(1−zoom), 0] と一致する (zoom 2.6)', () => {
+    const viewCenter = { x: 400, y: 300 }
+    const viewSize = { x: 800, y: 600 }
+    // 左上端 focus → 上限 0 へクランプ
+    const tl = hitCinematicCamera({ x: 0, y: 0 }, 1, viewCenter, viewSize)
+    expect(tl.zoom).toBeCloseTo(2.6, 10)
+    expect(tl.x).toBe(0)
+    expect(tl.y).toBe(0)
+    // 右下端 focus → 下限 viewSize·(1−zoom) へクランプ
+    const br = hitCinematicCamera({ x: 800, y: 600 }, 1, viewCenter, viewSize)
+    expect(br.x).toBeCloseTo(viewSize.x * (1 - br.zoom), 9)
+    expect(br.y).toBeCloseTo(viewSize.y * (1 - br.zoom), 9)
+    expect(br.x).toBeCloseTo(-1280, 6)
+    expect(br.y).toBeCloseTo(-960, 6)
+  })
+
+  it('横向き窓では従来クランプと一致する (zoom 1.0: 範囲は [0, 0] に潰れ position は常に 0)', () => {
+    const viewCenter = { x: 400, y: 300 }
+    const viewSize = { x: 800, y: 600 }
+    for (const focus of [
+      { x: 0, y: 0 },
+      { x: 800, y: 600 },
+      { x: 430, y: 280 },
+      { x: 123, y: 456 },
+    ]) {
+      const cam = hitCinematicCamera(focus, 0, viewCenter, viewSize)
+      expect(cam).toEqual({ zoom: 1, x: 0, y: 0 })
+      expect(cam.x).toBe(viewSize.x * (1 - cam.zoom))
+      expect(cam.y).toBe(viewSize.y * (1 - cam.zoom))
+    }
+  })
+
+  it('zoom = 1 では position のクランプ基準が窓左端になる (縦向き窓・端 focus)', () => {
+    // focus が窓より左 → position は窓左端そのもの (画面全体基準なら 0 になる)
+    const left = hitCinematicCamera({ x: 0, y: 300 }, 0, WIN_CENTER, WIN_SIZE)
+    expect(left.zoom).toBe(1)
+    expect(left.x).toBe(WIN_LEFT)
+    // focus が窓より右 → position は窓左端 + 窓幅 - ワールド幅
+    const right = hitCinematicCamera({ x: 800, y: 300 }, 0, WIN_CENTER, WIN_SIZE)
+    expect(right.x).toBeCloseTo(WIN_LEFT + WIN_SIZE.x - 800, 9)
+    expect(right.x).toBeCloseTo(-371.25, 9)
+    // 縦方向は窓 = ワールド全体なので zoom 1 では常に 0 (= 窓上端)
+    expect(left.y).toBe(WIN_TOP)
+    expect(right.y).toBe(WIN_TOP)
+    const topBottom = hitCinematicCamera({ x: 300, y: 600 }, 0, WIN_CENTER, WIN_SIZE)
+    expect(topBottom.y).toBe(WIN_TOP)
+  })
+})
+
 describe('isPlayerFrozen (プレイヤー凍結条件: #25 シネマティック)', () => {
   it('生存中かつシネマティックでなければ凍結しない', () => {
     expect(isPlayerFrozen(true, false)).toBe(false)

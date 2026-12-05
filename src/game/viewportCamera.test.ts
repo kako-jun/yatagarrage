@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PLAY_AREA_CENTER_X, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
 import {
+  cinematicViewFromViewport,
   clampCameraCenterX,
   isPortraitViewport,
   portraitStageScale,
@@ -110,6 +111,63 @@ describe('viewportCamera (縦向きカメラ: #25 ポイント9)', () => {
     }
     // 原点が寄らない場合 (横向き相当) はワールド中心と一致する
     expect(uiLocalCenterX(PLAY_AREA_CENTER_X, 0)).toBe(PLAY_AREA_CENTER_X)
+  })
+
+  it('cinematicViewFromViewport: 横向き (camLeftX = null) では窓は画面全体 (中心 (400, 300)・大きさ 800x600)', () => {
+    const view = cinematicViewFromViewport(null, 168.75)
+    expect(view.center).toEqual({ x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 })
+    expect(view.center).toEqual({ x: 400, y: 300 })
+    expect(view.size).toEqual({ x: VIEW_WIDTH, y: VIEW_HEIGHT })
+    expect(view.size).toEqual({ x: 800, y: 600 })
+  })
+
+  it('cinematicViewFromViewport: 横向きでは localCenterX の値に依らず窓は画面全体のまま', () => {
+    const expected = cinematicViewFromViewport(null, 0)
+    for (const localCenterX of [0, 168.75, 400, 631.25, -100]) {
+      expect(cinematicViewFromViewport(null, localCenterX)).toEqual(expected)
+      expect(cinematicViewFromViewport(null, localCenterX)).toEqual({
+        center: { x: 400, y: 300 },
+        size: { x: 800, y: 600 },
+      })
+    }
+  })
+
+  it('cinematicViewFromViewport: 縦向き 360x640 (カメラ中心 260) では可視幅 337.5 の窓が返る', () => {
+    // 実ジオメトリからの裏取り: scale = 640/600、可視幅 = 360/scale = 337.5、
+    // カメラ中心 260 のとき camLeftX = 260 - 337.5/2 = 91.25、
+    // ローカル中心 = uiLocalCenterX(260, 91.25) = 168.75 (= 可視幅 / 2)
+    const scale = portraitStageScale(360, 640)
+    const visibleW = visibleWorldWidth(360, scale)
+    expect(visibleW).toBeCloseTo(337.5, 9)
+    const camLeftX = 260 - visibleW / 2
+    expect(camLeftX).toBeCloseTo(91.25, 9)
+    const localCenterX = uiLocalCenterX(260, camLeftX)
+    expect(localCenterX).toBeCloseTo(168.75, 9)
+
+    const view = cinematicViewFromViewport(91.25, 168.75)
+    expect(view.size).toEqual({ x: 337.5, y: 600 })
+    expect(view.center).toEqual({ x: 260, y: 300 })
+    // 窓の左端は camLeftX、右端は camLeftX + 可視幅に一致する
+    expect(view.center.x - view.size.x / 2).toBeCloseTo(91.25, 9)
+    expect(view.center.x + view.size.x / 2).toBeCloseTo(91.25 + 337.5, 9)
+    // 高さはクロップされない (ワールド高そのもの)
+    expect(view.size.y).toBe(VIEW_HEIGHT)
+    expect(view.center.y).toBe(VIEW_HEIGHT / 2)
+  })
+
+  it('cinematicViewFromViewport: 左端クランプ時 (camLeftX = 0) は窓中心が可視幅 / 2 になる', () => {
+    // カメラ中心が左端に張り付いた状態: centerX = 可視幅 / 2 = 168.75
+    const view = cinematicViewFromViewport(0, 168.75)
+    expect(view.center).toEqual({ x: 168.75, y: 300 })
+    expect(view.size).toEqual({ x: 337.5, y: 600 })
+    expect(view.center.x - view.size.x / 2).toBe(0)
+  })
+
+  it('cinematicViewFromViewport: 右端クランプ時 (camLeftX = 800 - 可視幅) は窓の右端がワールド右端に一致する', () => {
+    const view = cinematicViewFromViewport(800 - 337.5, 168.75)
+    expect(view.center).toEqual({ x: 631.25, y: 300 })
+    expect(view.size).toEqual({ x: 337.5, y: 600 })
+    expect(view.center.x + view.size.x / 2).toBe(VIEW_WIDTH)
   })
 
   it('stageOffsetX: カメラ中心が画面中央へ写るオフセットを返す', () => {
