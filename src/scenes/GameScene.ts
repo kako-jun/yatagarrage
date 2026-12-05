@@ -326,7 +326,8 @@ this.state = state
 state.enemySpawnAt =
 state.elapsedMs +
 (FIRST_ENEMY_SPAWN_TIME_MIN_MS - ENEMY_SPAWN_INTERVAL_MS) +
-this.rng() * (FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
+this.rng() *
+(FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
 this.scheduled = []
 this.nextEntityId = 1
 state.selectedArea = areaFromPoint(state.player.x, state.player.y)
