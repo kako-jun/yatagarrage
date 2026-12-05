@@ -196,22 +196,24 @@ export type HitCinematicCamera = {
  * シネマティックのカメラ変換 (純粋関数)。
  * focus (接触点) が可視窓の中心 (viewCenter) へ来るようワールドレイヤーを
  * 拡大・平行移動する。viewCenter / viewSize は「実際に見えている窓」を
- * ワールドレイヤーの親座標で表したもので、横向きでは画面全体
- * (中心 (400, 300)・大きさ 800×600)、縦向きではビューポートカメラの
- * 横クロップで見えている矩形 (viewportCamera.cinematicViewFromViewport
- * が導出する) を渡す。position は「拡大したワールド (全体は
- * VIEW_WIDTH × VIEW_HEIGHT) が可視窓をはみ出して空白を見せない」範囲に
+ * ワールドレイヤーの親座標で表したもので、#28 以降は両向きとも
+ * アクティブなレイアウト全体 (layout.layoutViewWindow が導出する:
+ * 横向きでは中心 (400, 300)・大きさ 800×600、縦向きでは中心
+ * (225, 400)・大きさ 450×800) を渡す。position は「拡大したワールド
+ * (全体は worldSize) が可視窓をはみ出して空白を見せない」範囲に
  * クランプする (端の接触では focus が中心からずれるが、カラスが
  * 可視窓の外へ出ることはない)。
  *
- * 前提: 呼び出し側は viewSize ≤ VIEW×zoom を満たす窓を渡すこと
- * (成分ごとに viewSize.x ≤ VIEW_WIDTH × zoom かつ
- * viewSize.y ≤ VIEW_HEIGHT × zoom)。満たさないとクランプ区間が
- * 逆転するが、現行の呼び出し経路では常に成立する (横向きでは窓 =
- * 画面全体、縦向きでは可視幅 ≤ VIEW_WIDTH・高さ = VIEW_HEIGHT で、
- * zoom ≥ 1 のため)。
+ * worldSize は拡大対象のワールド全体の大きさで、アクティブな
+ * レイアウトのビュー寸法を渡す (省略時は横向きの 800×600 = 従来値)。
  *
- * 横向き (窓 = 画面全体) では従来のクランプ範囲
+ * 前提: 呼び出し側は viewSize ≤ worldSize×zoom を満たす窓を渡すこと
+ * (成分ごとに viewSize.x ≤ worldSize.x × zoom かつ
+ * viewSize.y ≤ worldSize.y × zoom)。満たさないとクランプ区間が
+ * 逆転するが、現行の呼び出し経路では窓 = ワールド全体で zoom ≥ 1 の
+ * ため常に成立する。
+ *
+ * 横向き (窓 = 画面全体・worldSize 省略) では従来のクランプ範囲
  * [viewSize * (1 - zoom), 0] と数値的に完全一致する。
  */
 export function hitCinematicCamera(
@@ -219,18 +221,19 @@ export function hitCinematicCamera(
   progress: number,
   viewCenter: Vec2,
   viewSize: Vec2,
+  worldSize: Vec2 = { x: VIEW_WIDTH, y: VIEW_HEIGHT },
 ): HitCinematicCamera {
   const zoom = hitCinematicZoom(progress)
   const rawX = viewCenter.x - focus.x * zoom
   const rawY = viewCenter.y - focus.y * zoom
   // 可視窓の左端・上端 (親座標)。拡大したワールド全体がこの窓を覆い
-  // 続ける条件は x ∈ [left + viewSize.x - VIEW_WIDTH * zoom, left]
+  // 続ける条件は x ∈ [left + viewSize.x - worldSize.x * zoom, left]
   const viewLeft = viewCenter.x - viewSize.x / 2
   const viewTop = viewCenter.y - viewSize.y / 2
   return {
     zoom,
-    x: clamp(rawX, viewLeft + viewSize.x - VIEW_WIDTH * zoom, viewLeft),
-    y: clamp(rawY, viewTop + viewSize.y - VIEW_HEIGHT * zoom, viewTop),
+    x: clamp(rawX, viewLeft + viewSize.x - worldSize.x * zoom, viewLeft),
+    y: clamp(rawY, viewTop + viewSize.y - worldSize.y * zoom, viewTop),
   }
 }
 

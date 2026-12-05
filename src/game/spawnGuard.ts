@@ -1,19 +1,9 @@
-import {
-  Bullet,
-  Enemy,
-  ENEMY_SPAWN_Y,
-  PLAY_AREA_BOTTOM,
-  PLAY_AREA_LEFT,
-  PLAY_AREA_RIGHT,
-  PLAY_AREA_TOP,
-  TWO_STAGE_AIM_SPEED,
-  VIEW_HEIGHT,
-  VIEW_WIDTH,
-} from '../types/GameState'
+import { Bullet, Enemy, ENEMY_SPAWN_Y, TWO_STAGE_AIM_SPEED } from '../types/GameState'
 import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
 import { applyBulletBehaviors } from './bulletBehaviors'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
 import { GravityField } from './GravityField'
+import { getActiveLayout } from './layout'
 
 /**
  * 安全エリア保証 (kako 指示, Issue #16): 少なくとも 1 エリアは常に
@@ -118,8 +108,14 @@ export const ENEMY_ONLY_DANGER_LIMIT = DANGER_THRESHOLD - 0.35
 export const ENEMY_SPAWN_MAX_ATTEMPTS = 8
 /** enemySpawnOk のシミュレーション刻み (ms)。敵の落下は等速直線なので、スポーン時ガードのような細かい刻みは不要 */
 export const ENEMY_SPAWN_CHECK_STEP_MS = 50
-/** enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまで (最大で (560+50)/100 ≈ 6.1 秒) を覆う */
-export const ENEMY_SPAWN_HORIZON_MS = 7000
+/**
+ * enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまでを覆う。
+ * 横向きでは最大で (560+50)/100 ≈ 6.1 秒、縦向き (#28、プレイエリア
+ * 下端 747) では (747+50)/100 ≈ 8.0 秒かかるため、その両方を覆う値にする。
+ * 横向きでは全敵が 6.1 秒までに抜けてループが早期終了するので、
+ * 上限を伸ばしても横向きの判定結果は変わらない
+ */
+export const ENEMY_SPAWN_HORIZON_MS = 8200
 
 type SimState = {
   bullets: Bullet[]
@@ -133,7 +129,9 @@ function createSimulation(
   enemies: readonly Enemy[],
   nowMs: number,
 ): SimState {
-  const gravity = new GravityField({ showMarkers: false })
+  // 重力源の公転中心は GameScene 側の GravityField と一致させる
+  // (アクティブなレイアウトのビュー中心。#28)
+  const gravity = new GravityField({ showMarkers: false, center: getActiveLayout().viewCenter })
   if (nowMs > 0) gravity.update(nowMs)
   return {
     bullets: bullets.map(b => ({ ...b, data: { ...b.data } })),
@@ -144,12 +142,14 @@ function createSimulation(
 
 /** 先読みを 1 フレーム進める (GameScene.updateEnemyBullets と同じ規則) */
 function stepSimulation(sim: SimState, player: { x: number; y: number }, t: number): void {
+  const layout = getActiveLayout()
+  const area = layout.playArea
   const dt = SPAWN_GUARD_STEP_MS / 1000
   sim.gravity.update(SPAWN_GUARD_STEP_MS)
   sim.enemies = sim.enemies.filter(e => {
     e.x += e.vx * dt
     e.y += e.vy * dt
-    return e.y <= PLAY_AREA_BOTTOM + 30
+    return e.y <= area.bottom + 30
   })
   sim.bullets = sim.bullets.filter(b => {
     sim.gravity.applyTo(b, SPAWN_GUARD_STEP_MS)
@@ -157,7 +157,7 @@ function stepSimulation(sim: SimState, player: { x: number; y: number }, t: numb
       nowMs: t,
       dtMs: SPAWN_GUARD_STEP_MS,
       homingTarget: player,
-      convergePoint: { x: VIEW_WIDTH / 2, y: VIEW_HEIGHT / 2 },
+      convergePoint: { x: layout.viewCenter.x, y: layout.viewCenter.y },
       twoStageBehavior: 'aim',
       twoStageTarget: { x: player.x, y: player.y, speed: TWO_STAGE_AIM_SPEED },
     })
@@ -166,10 +166,10 @@ function stepSimulation(sim: SimState, player: { x: number; y: number }, t: numb
     const age = t - b.spawnedAt
     return !(
       age > b.lifespan ||
-      b.x < PLAY_AREA_LEFT - 60 ||
-      b.x > PLAY_AREA_RIGHT + 60 ||
-      b.y < PLAY_AREA_TOP - 60 ||
-      b.y > PLAY_AREA_BOTTOM + 60
+      b.x < area.left - 60 ||
+      b.x > area.right + 60 ||
+      b.y < area.top - 60 ||
+      b.y > area.bottom + 60
     )
   })
 }
@@ -190,11 +190,12 @@ function distanceToRect(x: number, y: number, index: number): number {
  * こちらも追随が必要
  */
 function contributesToArea(bullet: Bullet, index: number): boolean {
+  const area = getActiveLayout().playArea
   if (areaFromPoint(bullet.x, bullet.y) === index) return true
   for (const t of [0.35, 0.7, 1.0]) {
     const px = bullet.x + bullet.vx * t
     const py = bullet.y + bullet.vy * t
-    if (px < PLAY_AREA_LEFT || px > PLAY_AREA_RIGHT || py < PLAY_AREA_TOP || py > PLAY_AREA_BOTTOM) {
+    if (px < area.left || px > area.right || py < area.top || py > area.bottom) {
       continue
     }
     if (areaFromPoint(px, py) === index) return true
@@ -225,7 +226,7 @@ export class SpawnGuard {
       }
       // 画面を抜けた敵を取り除く (候補が抜けたら終了)
       for (let i = simEnemies.length - 1; i >= 0; i--) {
-        if (simEnemies[i].y > PLAY_AREA_BOTTOM + 30) simEnemies.splice(i, 1)
+        if (simEnemies[i].y > getActiveLayout().playArea.bottom + 30) simEnemies.splice(i, 1)
       }
       if (simEnemies.length === 0) break
     }

@@ -67,8 +67,8 @@ export class GravityField {
   private readonly sources: GravitySourceState[] = []
   private enabled = true
   private elapsed = 0
-  private readonly centerX: number
-  private readonly centerY: number
+  private centerX: number
+  private centerY: number
   private readonly showMarkers: boolean
 
   constructor(options: GravityFieldOptions = {}) {
@@ -91,6 +91,23 @@ export class GravityField {
         y: this.centerY,
         marker,
       })
+    }
+  }
+
+  /**
+   * 公転中心を移す (#28 のレイアウト切替用)。各源の角度・経過時間は
+   * 保ったまま、位置だけを新しい中心の周りへ即座に引き直す。
+   * spawnGuard の先読みは中心をアクティブなレイアウトから作るため、
+   * 切替時にこちらも同じ中心へ合わせないと予測と実軌道がずれる
+   */
+  setCenter(center: { x: number; y: number }): void {
+    this.centerX = center.x
+    this.centerY = center.y
+    for (const source of this.sources) {
+      source.x = this.centerX + Math.cos(source.angle) * source.config.radius
+      source.y = this.centerY + Math.sin(source.angle) * source.config.radius
+      source.marker.x = source.x
+      source.marker.y = source.y
     }
   }
 
