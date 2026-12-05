@@ -552,6 +552,9 @@ return false
 /**
  * 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする。
  * 滞留タイマーと赤エピソードの進行は danger.updateDangerTracking が担う。
+ * 被弾はこの経路のみ (#25): 弾とカラスの接触では被弾しない。
+ * エリア間移動中 (path が残っている間) は inTransit を渡し、滞留の
+ * 蓄積・判定を完全に止める。判定は落ち着いたエリアで再開する。
  * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
  * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
  */
@@ -571,6 +574,7 @@ state.dangerScores,
 playerArea,
 state.elapsedMs,
 state.invincibleUntilMs,
+state.path.length > 0,
 )
 state.redSince = result.redSince
 state.redEpisodeActive = result.redEpisodeActive
@@ -1003,8 +1007,10 @@ color: COLORS.player,
 alpha: glow * (0.35 + 0.65 * glow),
 })
 }
-// 自機が赤エリアにいる間、残り猶予を上端バーで示す
-if (i === playerArea && state.redSince[i]!== null) {
+// 自機が赤エリアにいる間、残り猶予を上端バーで示す。
+// 移動中は滞留タイマーが凍結している (#25) のでバーも出さない
+// (通過中のセルで残り時間が減って見えるのは誤解を招くため)
+if (i === playerArea && state.path.length === 0 && state.redSince[i]!== null) {
 const remain = 1 - (state.elapsedMs - (state.redSince[i] as number)) / RED_GRACE_MS
 if (remain > 0) {
 g.rect(rect.x, rect.y, rect.width * remain, 6).fill({ color: 0xffffff, alpha: 0.9})

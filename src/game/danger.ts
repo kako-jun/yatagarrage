@@ -108,6 +108,21 @@ export type DangerUpdate = DangerTracking & {
 /**
  * 危険度スコアから滞留タイマーと赤エピソードを 1 フレーム進める純粋関数。
  *
+ * 被弾モデル (#25): 被弾は「赤テレグラフが確定する瞬間 (赤くなってから
+ * RED_GRACE_MS 経過) に、そのセル内にプレイヤーがいたか」だけで決まる。
+ * 弾とカラスのスプライトの接触では絶対に被弾しない (この関数が被弾の
+ * 唯一の入口で、弾の座標とプレイヤー座標の距離は一切見ない)。
+ *
+ * - 移動中 (inTransit = true、エリア間トランジット) は当たり判定を
+ *   一切行わない: redSince の蓄積・判定・エピソードの進行をすべて
+ *   凍結し、入力の追跡状態をそのまま返す。経路が赤セルや弾を横切っても
+ *   被弾せず、移動中に通過したセルに滞留時間も残らない。判定は
+ *   プレイヤーが目標エリアに落ち着いた (トランジットが終わった)
+ *   フレームから、そのエリアに基づいて再開する。再開時点で既に
+ *   赤くなってから RED_GRACE_MS を過ぎているエリアに落ち着いた場合は
+ *   そのフレームで被弾しうる (従来の「赤くなった時刻基準」を維持)。
+ *   逆にトランジット中に新しく赤くなったエリアは redSince がまだ
+ *   null のため、落ち着いたフレームから猶予が始まる
  * - 無敵期間中 (nowMs < invincibleUntilMs) はプレイヤーエリアの滞留
  *   タイマーを進めない。無敵が明けてから RED_GRACE_MS の猶予が始まる
  * - エピソードはプレイヤーエリア単位で見る: 赤エリアから別の赤エリアへ
@@ -123,7 +138,20 @@ export function updateDangerTracking(
   playerArea: number,
   nowMs: number,
   invincibleUntilMs: number,
+  inTransit = false,
 ): DangerUpdate {
+  if (inTransit) {
+    // 移動中は無敵: 滞留タイマー (全エリア分) と赤エピソードを凍結し、
+    // 被弾も神回避ボーナスも発生させない (#25)
+    return {
+      redSince: prev.redSince.slice(),
+      redEpisodeActive: prev.redEpisodeActive,
+      redEpisodeStartArea: prev.redEpisodeStartArea,
+      redEpisodeMoved: prev.redEpisodeMoved,
+      playerHit: false,
+      escapeCompleted: false,
+    }
+  }
   const redSince = prev.redSince.slice()
   for (let i = 0; i < AREA_COUNT; i++) {
     if (i === playerArea) continue
