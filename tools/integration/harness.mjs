@@ -35,7 +35,10 @@ export function resolveChromePath() {
  * 空きポート番号を得る。確保 (listen → close) と実際の使用の間に
  * 他プロセスが同じポートを取る TOCTOU レースがあるが、このハーネスは
  * ローカル専用で同時実行も想定しないため、実害はほぼ無いとして許容する
- * (競合した場合は listen エラーで即失敗し、誤動作にはならない)。
+ * (競合した場合の失敗の仕方は用途で異なる: 静的サーバー側は listen
+ * エラーで即失敗するが、Chrome のデバッグポート側は CDP エンドポイントの
+ * ポーリングがタイムアウト (約 30 秒) してから失敗する。いずれも
+ * 誤動作にはならない)。
  */
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -267,7 +270,12 @@ export class GameDriver {
 
   /** クエリパラメータ無しではフックが生えないことの確認用 */
   async openWithoutHook(baseUrl) {
-    await this.page.navigate(baseUrl)
+    return this.openAndReadHookType(baseUrl)
+  }
+
+  /** 任意の URL で開き、フックの typeof を返す (フックが生える条件の確認用) */
+  async openAndReadHookType(url) {
+    await this.page.navigate(url)
     await this.page.waitFor(`!!document.querySelector('canvas')`)
     await sleep(300)
     return this.page.evaluate(`typeof window.__yatagarrageTest`)

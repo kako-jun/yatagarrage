@@ -59,6 +59,13 @@ async function main() {
     const hookType = await driver.openWithoutHook(server.baseUrl)
     check('フックは ?integration-test=1 無しでは生えない', hookType === 'undefined', `typeof = ${hookType}`)
 
+    // 1b. 値なし・値違いでも生えない (=1 の完全一致だけが有効。
+    //     .has() への退行で「パラメータさえあれば生える」状態に戻らないこと)
+    const bareHookType = await driver.openAndReadHookType(`${server.baseUrl}?integration-test`)
+    check('フックは ?integration-test (値なし) では生えない', bareHookType === 'undefined', `typeof = ${bareHookType}`)
+    const zeroHookType = await driver.openAndReadHookType(`${server.baseUrl}?integration-test=0`)
+    check('フックは ?integration-test=0 では生えない', zeroHookType === 'undefined', `typeof = ${zeroHookType}`)
+
     // 2. フック付きで開くとタイトル画面でフックが読める
     await driver.open(server.baseUrl)
     check('フックが有効 (version 1)', (await chrome.page.evaluate(`window.__yatagarrageTest.version`)) === 1)

@@ -32,7 +32,7 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
 
 ## ケース構成
 
-- `run.mjs`: ランナー本体。基盤の疎通確認 (スモーク 14 項目) の後に
+- `run.mjs`: ランナー本体。基盤の疎通確認 (スモーク 16 項目) の後に
   INT ケースを呼ぶ。スモークは回帰として保持し、改変しない
 - `cases.mjs`: INT-01〜INT-15 のケース本実装。セーフティネットの順序・
   不発発動・トレイル除去・長期/短期ネットの射程・スポーン時ガード・
@@ -60,7 +60,7 @@ await driver.stepUntil(snap => snap.enemyBulletIds.length === 0, { description: 
 | `elapsedMs` / `steppedFrames` | ゲーム内経過時間 / step で進めた累計フレーム |
 | `enemyBulletIds` | 実在する敵弾の id 一覧 |
 | `dangerScores` | エリアごとの危険度 (本物の `updateDanger` の結果) |
-| `trailIds` | トレイルを持つエンティティ id 一覧 (自機は 0) |
+| `trailIds` | 最後に add されてから remove/clear されていないエンティティ id 一覧 (点が全て減衰しきった後もキーは残る。自機は 0) |
 | `fizzleSeeds` | 不発フィードバック表示中の弾 id 一覧 = 直近で不発になった弾 |
 | `enemyCount` / `playerAlive` / `gameOver` / `selectedArea` | 敵数・生死・状態 |
 
