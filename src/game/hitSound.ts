@@ -17,6 +17,8 @@ let sharedContext: AudioContext | null = null
 
 /** 被弾音を 1 回鳴らす。鳴らせたら true、環境が無ければ false */
 export function playHitSound(): boolean {
+  // 音声環境が無い (window 自体が無いテスト環境を含む) 場合は例外なく false
+  if (typeof window === 'undefined') return false
   try {
     const Ctor =
       window.AudioContext ??
