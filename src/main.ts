@@ -34,24 +34,31 @@ async function bootstrap(): Promise<void> {
   })
   root.appendChild(app.canvas)
 
-  // レイアウト (#28): ゲーム中は画面アスペクトで選んだレイアウト
-  // (縦長なら縦向き、それ以外は横向き) を使い、それ以外のシーンは
-  // 横向きレイアウトで表示する。どちらのレイアウトも fit-inside で
-  // 丸ごと収める (クロップ・カメラパンはしない)。適用はレイアウトが
-  // 切り替わったときと表示領域の大きさが変わったときだけで、
-  // 毎フレームの再描画・リサイズはしない
+  // レイアウト (#28): 画面アスペクトで選んだレイアウト (縦長なら
+  // 縦向き、それ以外は横向き) を全シーン (タイトル・ゲーム・
+  // ゲームオーバー) へ適用する。例外は DebugScene だけで、開発者向け
+  // ツールのため横向き固定とし、表示中はレイアウトも横向きに保つ
+  // (DebugScene 自体はレイアウトを持たないので、適用で壊れることはない)。
+  // どちらのレイアウトも fit-inside で丸ごと収める (クロップ・
+  // カメラパンはしない)。適用はレイアウトが切り替わったときと
+  // 表示領域の大きさが変わったときだけで、毎フレームの再描画・
+  // リサイズはしない
   let gameSceneRef: GameScene | null = null
+  let titleSceneRef: TitleScene | null = null
+  let gameOverSceneRef: GameOverScene | null = null
   let sceneManagerRef: SceneManager | null = null
   let appliedLayout: Layout | null = null
   let appliedAvailW = -1
   let appliedAvailH = -1
   const desiredLayout = (): Layout =>
-    sceneManagerRef?.current === 'game'
-      ? layoutForAspect(root.clientWidth, root.clientHeight)
-      : LANDSCAPE_LAYOUT
+    sceneManagerRef?.current === 'debug'
+      ? LANDSCAPE_LAYOUT
+      : layoutForAspect(root.clientWidth, root.clientHeight)
   const applyLayout = (layout: Layout): void => {
     setActiveLayout(layout)
     gameSceneRef?.setLayout(layout)
+    titleSceneRef?.setLayout(layout)
+    gameOverSceneRef?.setLayout(layout)
     const { width, height } = fitInsideDisplaySize(layout, root.clientWidth, root.clientHeight)
     app.renderer.resize(width, height)
     app.stage.scale.set(width / layout.viewWidth)
@@ -90,6 +97,7 @@ async function bootstrap(): Promise<void> {
     gameScene.initWithState(createInitialGameState())
     sceneManager.show('game')
   })
+  gameOverSceneRef = gameOverScene
 
   const titleScene = new TitleScene(
     () => {
@@ -101,6 +109,7 @@ async function bootstrap(): Promise<void> {
       sceneManager.show('debug')
     }
   )
+  titleSceneRef = titleScene
 
   debugScene.onBack = () => sceneManager.show('title')
 
@@ -145,12 +154,14 @@ async function bootstrap(): Promise<void> {
       pauseTicker: () => app.ticker.stop(),
       resumeTicker: () => app.ticker.start(),
       // レイアウト切替の駆動 (#28 の TC-L-32〜34 用): 本番の applyLayout と
-      // 同じ順序 (setActiveLayout → GameScene.setLayout) で切り替える。
+      // 同じ順序 (setActiveLayout → 各シーンの setLayout) で切り替える。
       // 描画リサイズは伴わない (観測対象はゲーム状態と幾何のみ)
       setLayoutById: id => {
         const layout = id === 'portrait' ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT
         setActiveLayout(layout)
         gameScene.setLayout(layout)
+        titleScene.setLayout(layout)
+        gameOverScene.setLayout(layout)
       },
     }
     window.__yatagarrageTest = hook
