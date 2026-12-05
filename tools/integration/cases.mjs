@@ -1,4 +1,5 @@
-// 統合テストケース INT-01〜INT-18 (Issue #22、INT-16〜18 は #28)
+// 統合テストケース INT-01〜INT-21 (Issue #22、INT-16〜19 は #28、
+// INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -419,5 +420,94 @@ export async function runIntegrationCases({ driver, server, check }) {
     'INT-19b 切替時の敵保持: x=300 の敵は縦向きの範囲内のため除去されず残る',
     spawnNear.spawned === true && snapshot.enemyCount === 1,
     `spawned = ${spawnNear.spawned}, enemyCount = ${snapshot.enemyCount}`,
+  )
+
+  // ============================================================ セッション F/G
+  // INT-20〜21 (#28 N2): 被弾演出 (シネマティック / ダート) の進行中に
+  // setLayout を呼ぶと、GameScene.setLayout の配線がスナップショット
+  // (焦点 / アンカー / 目標) を新幾何へ移すことを観測する。純粋関数
+  // remapHitPresentationAcrossLayouts 自体は TC-L-41〜43 が担保済みで、
+  // ここでは配線だけを見る。シナリオは無敵化せず、プレイヤーの居る
+  // 中央エリアに静止弾を直接置いて本物の被弾 (赤エリア滞留) を通す。
+  // 時間の前提: 初期無敵 2500ms が明けてから滞留 1000ms で被弾するため
+  // 被弾は約 3500ms 時点。弾は重力で流れてエリア外へ出るため、観測
+  // ループの中で定期的に中央へ静止弾を足し、赤を切らさない
+  const PORTRAIT_PLAY = { left: 34, right: 450, top: 0, bottom: 747 }
+  // areas.remapPointAcrossLayouts の再実装 (所在エリアとセル内相対位置を保つ)
+  const remapPoint = (point, from, to) => {
+    const cellW = g => (g.right - g.left) / 3
+    const cellH = g => (g.bottom - g.top) / 3
+    const col = Math.min(2, Math.max(0, Math.floor((point.x - from.left) / cellW(from))))
+    const row = Math.min(2, Math.max(0, Math.floor((point.y - from.top) / cellH(from))))
+    const relX = (point.x - (from.left + col * cellW(from))) / cellW(from)
+    const relY = (point.y - (from.top + row * cellH(from))) / cellH(from)
+    return { x: to.left + (col + relX) * cellW(to), y: to.top + (row + relY) * cellH(to) }
+  }
+  const startHitScenario = async () => {
+    await driver.open(server.baseUrl)
+    await driver.start()
+    for (const pos of [
+      { x: 380, y: 240 },
+      { x: 430, y: 280 },
+      { x: 480, y: 320 },
+    ]) {
+      await driver.injectBulletDirect({ ...pos, ...STATIC })
+    }
+  }
+  const refillCenterBullet = () => driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+
+  // INT-20: シネマティック進行中の切替でズーム焦点が新幾何へ移る
+  await startHitScenario()
+  snapshot = null
+  for (let i = 0; i < 160 && snapshot === null; i++) {
+    await driver.step(5)
+    const s = await driver.snapshot()
+    if (!s.playerAlive) snapshot = s
+    else if (i % 6 === 5) await refillCenterBullet()
+  }
+  const focusAtHit = snapshot?.hitCinematicFocus ?? null
+  await driver.step(5) // シネマティックを少し進めてから切り替える
+  const focusBefore = (await driver.snapshot()).hitCinematicFocus
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  const expectedFocus = focusBefore ? remapPoint(focusBefore, PLAY, PORTRAIT_PLAY) : null
+  check(
+    'INT-20 シネマティック中の切替: ズーム焦点が縦向きの新幾何へ remap され、シネマティックは継続する (gameOver にならない)',
+    focusAtHit !== null &&
+      focusBefore !== null &&
+      expectedFocus !== null &&
+      snapshot.hitCinematicFocus !== null &&
+      approx(snapshot.hitCinematicFocus.x, expectedFocus.x) &&
+      approx(snapshot.hitCinematicFocus.y, expectedFocus.y) &&
+      !snapshot.gameOver,
+    `focusBefore = ${JSON.stringify(focusBefore)}, after = ${JSON.stringify(snapshot.hitCinematicFocus)}, expected = ${JSON.stringify(expectedFocus)}`,
+  )
+
+  // INT-21: ダート進行中 (締切前 350ms の窓) の切替でアンカーと目標が
+  // 新幾何へ移る。窓は約 21 フレームあるため 2 フレーム刻みの観測で捕まえる
+  await startHitScenario()
+  let dartBefore = null
+  for (let i = 0; i < 300 && dartBefore === null; i++) {
+    await driver.step(2)
+    const s = await driver.snapshot()
+    if (s.playerAlive && s.hitDartAnchor !== null && s.hitDartTarget !== null) dartBefore = s
+    else if (i % 15 === 14) await refillCenterBullet()
+  }
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  const expectedAnchor = dartBefore ? remapPoint(dartBefore.hitDartAnchor, PLAY, PORTRAIT_PLAY) : null
+  const expectedTarget = dartBefore ? remapPoint(dartBefore.hitDartTarget, PLAY, PORTRAIT_PLAY) : null
+  check(
+    'INT-21 ダート中の切替: アンカーと目標が縦向きの新幾何へ remap される',
+    dartBefore !== null &&
+      expectedAnchor !== null &&
+      expectedTarget !== null &&
+      snapshot.hitDartAnchor !== null &&
+      snapshot.hitDartTarget !== null &&
+      approx(snapshot.hitDartAnchor.x, expectedAnchor.x) &&
+      approx(snapshot.hitDartAnchor.y, expectedAnchor.y) &&
+      approx(snapshot.hitDartTarget.x, expectedTarget.x) &&
+      approx(snapshot.hitDartTarget.y, expectedTarget.y),
+    `anchorBefore = ${JSON.stringify(dartBefore?.hitDartAnchor)}, after = ${JSON.stringify(snapshot.hitDartAnchor)}, targetBefore = ${JSON.stringify(dartBefore?.hitDartTarget)}, after = ${JSON.stringify(snapshot.hitDartTarget)}`,
   )
 }

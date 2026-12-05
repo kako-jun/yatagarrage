@@ -587,6 +587,9 @@ state && state.path.length > 0
 ? { x: state.path[state.path.length - 1].x, y: state.path[state.path.length - 1].y }
 : null,
 score: state?.score ?? 0,
+hitCinematicFocus: this.hitCinematic ? { ...this.hitCinematic.focus } : null,
+hitDartAnchor: this.hitDartAnchor ? { ...this.hitDartAnchor } : null,
+hitDartTarget: this.hitDartPlan ? { ...this.hitDartPlan.target } : null,
 }
 },
 stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {

@@ -53,6 +53,12 @@ export type IntegrationSnapshot = {
   /** 経路の最終ウェイポイント = 目的地 (経路が空なら null) (#28) */
   pathDestination: { x: number; y: number } | null
   score: number
+  /** 被弾シネマティックのズーム焦点 (シネマティック中でなければ null) (#28 N2) */
+  hitCinematicFocus: { x: number; y: number } | null
+  /** 被弾ダートの開始位置アンカー (ダート中でなければ null) (#28 N2) */
+  hitDartAnchor: { x: number; y: number } | null
+  /** 被弾ダート計画の目標 (ダート中でなければ null) (#28 N2) */
+  hitDartTarget: { x: number; y: number } | null
 }
 
 /** GameScene 側のフック (シーン内部の観測とシナリオ駆動) */
