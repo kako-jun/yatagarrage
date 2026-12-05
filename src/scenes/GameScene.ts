@@ -253,7 +253,10 @@ this.lastReplanCheckMs = state.elapsedMs
 this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
-this.nextFizzleCheckAt = 0
+// セーフティネットの時刻基準も同様に復元された経過時刻から導出して
+// 統一する (0 でも elapsedMs でも、復元直後の初回フレームに長期
+// ネットが走る点は変わらない)
+this.nextFizzleCheckAt = state.elapsedMs
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
