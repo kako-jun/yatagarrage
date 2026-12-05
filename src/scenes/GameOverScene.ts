@@ -32,7 +32,12 @@ export class GameOverScene extends Container {
   /**
    * レイアウト切替 (#28)。main.ts がアスペクトの変化に呼ぶ。
    * 同じレイアウトなら何もしない。スコア表示は保持したまま
-   * gameOverSceneLayout の配置で作り直す
+   * gameOverSceneLayout の配置で作り直す。
+   *
+   * 契約 (N1): この setLayout は自シーンの再配置のみを行い、
+   * グローバルなアクティブレイアウト (layout.setActiveLayout) の
+   * 更新は行わない。activeLayout の更新責任は main.ts の applyLayout と
+   * GameScene.setLayout にある (同名メソッドでも契約が異なる点に注意)
    */
   setLayout(layout: Layout): void {
     if (layout.id === this.layout.id) return

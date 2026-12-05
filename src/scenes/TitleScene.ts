@@ -53,7 +53,12 @@ export class TitleScene extends Container {
   /**
    * レイアウト切替 (#28)。main.ts がアスペクトの変化に呼ぶ。
    * 同じレイアウトなら何もしない。背景は AerialBackground.setLayout で
-   * 引き直し、それ以外の要素は titleSceneLayout の配置で作り直す
+   * 引き直し、それ以外の要素は titleSceneLayout の配置で作り直す。
+   *
+   * 契約 (N1): この setLayout は自シーンの再配置のみを行い、
+   * グローバルなアクティブレイアウト (layout.setActiveLayout) の
+   * 更新は行わない。activeLayout の更新責任は main.ts の applyLayout と
+   * GameScene.setLayout にある (同名メソッドでも契約が異なる点に注意)
    */
   setLayout(layout: Layout): void {
     if (layout.id === this.layout.id) return
