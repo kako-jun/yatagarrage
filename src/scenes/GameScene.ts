@@ -28,6 +28,11 @@ RED_GRACE_MS,
 updateDangerTracking,
 } from '../game/danger'
 import { GravityField} from '../game/GravityField'
+import {
+hitDartPosition,
+planHitDart,
+type HitDartPlan,
+} from '../game/hitPresentation'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
@@ -54,6 +59,7 @@ PLAY_AREA_TOP,
 TWO_STAGE_AIM_SPEED,
 VIEW_HEIGHT,
 VIEW_WIDTH,
+type Vec2,
 } from '../types/GameState'
 
 const ENEMY_SPAWN_INTERVAL_MS = 1000
@@ -168,6 +174,9 @@ private lastDangerReplanMs: number | null = null
 /** 移動中マイクロ回避の横オフセット (現在位置からの相対 px) */
 private transitOffset = { x: 0, y: 0 }
 private transitSampleAt = 0
+/** 被弾演出ダート (#25 ポイント6): 現在の計画と開始位置アンカー */
+private hitDartPlan: HitDartPlan | null = null
+private hitDartAnchor: Vec2 | null = null
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
@@ -255,6 +264,8 @@ this.lastReplanCheckMs = state.elapsedMs
 this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
+this.hitDartPlan = null
+this.hitDartAnchor = null
 // セーフティネットの時刻基準も同様に復元された経過時刻から導出して
 // 統一する (0 でも elapsedMs でも、復元直後の初回フレームに長期
 // ネットが走る点は変わらない)
@@ -393,6 +404,9 @@ rngCallCount: () => rngCalls,
 private selectArea(index: number): void {
 if (!this.state) return
 const player = this.state.player
+// 新しい移動を始めたら被弾演出ダートは破棄する (移動中は判定自体が凍結する)
+this.hitDartPlan = null
+this.hitDartAnchor = null
 // 神回避ボーナスはここでは付けない。選択の連打で稼げてしまうため、
 // 実際に危険エリアの外へ出た時点で updateDanger が付与する
 this.state.selectedArea = index
@@ -418,6 +432,23 @@ const player = this.state.player
 const startX = player.x
 const startY = player.y
 
+// 被弾演出ダート (#25 ポイント6): 計画がある間は通常のマイクロ回避を
+// 止め、アンカーから目標へ ease-in で連続的に進む (位置の跳びは無い)。
+// 目標は所在セル内にクランプ済みなので所在セルは変わらない
+const dartActive =
+this.hitDartPlan !== null && this.hitDartAnchor !== null && this.state.path.length === 0
+if (dartActive) {
+const pos = hitDartPosition(
+this.hitDartAnchor as Vec2,
+(this.hitDartPlan as HitDartPlan).target,
+(this.hitDartPlan as HitDartPlan).startMs,
+(this.hitDartPlan as HitDartPlan).deadlineMs,
+this.state.elapsedMs,
+)
+player.x = pos.x
+player.y = pos.y
+}
+
 if (this.state.path.length > 0) {
 // 移動中の継続再計画: 選択時の弾スナップショットで組んだ経路を
 // 盲従せず、現在の弾で残り経路を評価し直す。目標エリアは不変。
@@ -435,7 +466,9 @@ this.state.path = replan.path
 this.lastReplanCheckMs = replan.nextCheckMs
 this.lastDangerReplanMs = replan.nextDangerReplanMs
 }
-if (this.state.path.length > 0) {
+if (dartActive) {
+// ダート中は経路追従もマイクロ回避もしない (下のクランプと速度書き戻しのみ)
+} else if (this.state.path.length > 0) {
 const target = this.state.path[0]
 const dx = target.x - player.x
 const dy = target.y - player.y
@@ -593,7 +626,38 @@ state.score += ESCAPE_BONUS
 this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
 if (result.playerHit) {
+this.hitDartPlan = null
+this.hitDartAnchor = null
 state.player.alive = false
+} else {
+// 被弾演出ダートの計画 (#25 ポイント6): 判定には一切触れず、
+// 赤グレース終盤だけ計画を立てる。移動中・無敵中は対象外
+const canDart =
+state.path.length === 0 && state.elapsedMs >= state.invincibleUntilMs && state.player.alive
+const planned = canDart
+? planHitDart(
+{ x: state.player.x, y: state.player.y },
+playerArea,
+state.enemyBullets,
+state.redSince[playerArea],
+state.elapsedMs,
+)
+: null
+if (planned === null) {
+this.hitDartPlan = null
+this.hitDartAnchor = null
+} else if (
+this.hitDartPlan === null ||
+this.hitDartAnchor === null ||
+this.hitDartPlan.deadlineMs !== planned.deadlineMs
+) {
+// 新規採用: アンカーは現在位置、開始時刻は今 (この瞬間から連続に動き出す)
+this.hitDartAnchor = { x: state.player.x, y: state.player.y }
+this.hitDartPlan = { ...planned, startMs: state.elapsedMs }
+} else {
+// 継続中: 目標だけ最新化する (弾の実位置に追従。アンカーと開始時刻は不変)
+this.hitDartPlan = { ...planned, startMs: this.hitDartPlan.startMs }
+}
 }
 }
 
