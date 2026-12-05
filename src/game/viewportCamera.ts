@@ -57,3 +57,14 @@ export function smoothCameraCenterX(
 export function stageOffsetX(centerX: number, scale: number, availW: number): number {
   return availW / 2 - centerX * scale
 }
+
+/**
+ * カメラ中心 (ワールド座標) を UI 層のローカル座標での中心へ変換する。
+ * UI 層は原点が可視領域の左端 (camLeftX) へ寄せられるため、ローカル中心は
+ * centerX - camLeftX (= 可視幅 / 2) になる。ワールド中心をそのまま
+ * ローカル中心として渡すと camLeftX 分だけ二重にオフセットされ、
+ * センタリングされた UI (上部スーパー・字幕帯) が画面外へずれる
+ */
+export function uiLocalCenterX(centerX: number, camLeftX: number): number {
+  return centerX - camLeftX
+}

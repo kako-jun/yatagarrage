@@ -6,6 +6,7 @@ import {
   portraitStageScale,
   smoothCameraCenterX,
   stageOffsetX,
+  uiLocalCenterX,
   visibleWorldWidth,
   CAMERA_PAN_TAU_MS,
 } from './viewportCamera'
@@ -93,6 +94,22 @@ describe('viewportCamera (縦向きカメラ: #25 ポイント9)', () => {
       center = smoothCameraCenterX(center, 10_000, 16, visibleW)
     }
     expect(center).toBeCloseTo(VIEW_WIDTH - visibleW / 2, 6)
+  })
+
+  it('uiLocalCenterX: 全カメラ位置 (左端・中央・右端) で UI ローカル中心は可視幅 / 2 に一致する', () => {
+    // 360x640: 可視幅 337.5。UI 層の原点は可視左端 camLeftX へ寄るため、
+    // ワールド中心をそのままローカル中心に使うと camLeftX 分だけずれる。
+    // ローカル中心 = centerX - camLeftX はカメラ位置によらず可視幅 / 2
+    const visibleW = 337.5
+    for (const centerX of [visibleW / 2, 430, VIEW_WIDTH - visibleW / 2]) {
+      const camLeftX = centerX - visibleW / 2
+      const localCenterX = uiLocalCenterX(centerX, camLeftX)
+      expect(localCenterX).toBeCloseTo(visibleW / 2, 9)
+      // ローカル中心 + UI 層の寄せ量 = ワールド中心 (二重オフセットなし)
+      expect(camLeftX + localCenterX).toBeCloseTo(centerX, 9)
+    }
+    // 原点が寄らない場合 (横向き相当) はワールド中心と一致する
+    expect(uiLocalCenterX(PLAY_AREA_CENTER_X, 0)).toBe(PLAY_AREA_CENTER_X)
   })
 
   it('stageOffsetX: カメラ中心が画面中央へ写るオフセットを返す', () => {

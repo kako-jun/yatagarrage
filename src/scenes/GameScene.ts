@@ -196,7 +196,7 @@ private rng: () => number
 private microSampleAt = 0
 /** セーフティネット (spawnGuard.planFizzle) の次回判定時刻 */
 private nextFizzleCheckAt = 0
-/** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x */
+/** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x (UI 層ローカル座標) */
 private uiCenterX = NEWS_SUPER_CENTER_X
 private newsShown = ''
 private captionShown = ''
@@ -411,12 +411,18 @@ return this.state?.player.x ?? PLAY_AREA_CENTER_X
  * 縦向きカメラの可視領域を UI 層へ伝える (#25 ポイント9)。
  * camLeftX = 可視領域の左端 (ワールド座標)。UI 層をその分だけ寄せ、
  * L 字フレームと上部スーパーがクロップ下でも画面内に残るようにする。
+ * localCenterX = UI 層のローカル座標 (原点 = 可視領域の左端) での中心。
+ * UI 層の子はローカル座標で置かれるため、中心もローカル座標で受け取る
+ * (ワールド座標のカメラ中心をそのまま使うと camLeftX 分だけ二重にずれる)。
  * 横向き (従来表示) では null を渡し、UI は従来位置に戻る
  */
-setViewportCamera(camLeftX: number | null, centerX: number): void {
+setViewportCamera(camLeftX: number | null, localCenterX: number): void {
 this.uiLayer.position.x = camLeftX ?? 0
-if (this.uiCenterX !== centerX) {
-this.uiCenterX = centerX
+if (this.uiCenterX !== localCenterX) {
+this.uiCenterX = localCenterX
+// 字幕テキストも帯と同じ中心へ追従させる (buildUI 時の初期位置のままでは
+// 中心が変わったときに帯とテキストが食い違う)
+this.captionText.x = localCenterX
 // スーパーと字幕のセンタリングを新しい中心で引き直す
 this.newsShown = ''
 this.captionShown = ''

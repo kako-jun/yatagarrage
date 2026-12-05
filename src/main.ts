@@ -18,6 +18,7 @@ isPortraitViewport,
 portraitStageScale,
 smoothCameraCenterX,
 stageOffsetX,
+uiLocalCenterX,
 visibleWorldWidth,
 } from './game/viewportCamera'
 
@@ -141,7 +142,10 @@ async function bootstrap(): Promise<void> {
       )
       app.stage.scale.set(scale)
       app.stage.position.set(stageOffsetX(cameraCenterX, scale, availW), 0)
-      gameScene.setViewportCamera(cameraCenterX - visibleW / 2, cameraCenterX)
+      // UI 層の原点は可視左端 (camLeftX) へ寄るため、中心はワールド座標の
+      // ままではなく UI ローカル座標へ変換して渡す (二重オフセット防止)
+      const camLeftX = cameraCenterX - visibleW / 2
+      gameScene.setViewportCamera(camLeftX, uiLocalCenterX(cameraCenterX, camLeftX))
     } else if (stageMode !== 'fit') {
       resizeCanvas()
     }
