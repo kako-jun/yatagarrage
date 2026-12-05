@@ -113,8 +113,11 @@ export const createInitialGameState = (): GameState => ({
   gameOver: false,
   elapsedMs: 0,
   player: {
+    // ゲーム開始時は中央エリア (index 4) の中心から開始する (#25)。
+    // x は映像エリアの左右中心 = 中央エリアの中心 x、y はプレイエリアの
+    // 上下中心 = 中央エリアの中心 y (areas.areaCenter(4) と一致する)
     x: PLAY_AREA_CENTER_X,
-    y: PLAY_AREA_BOTTOM - 50,
+    y: (PLAY_AREA_TOP + PLAY_AREA_BOTTOM) / 2,
     vx: 0,
     vy: 0,
     radius: 12,
@@ -126,8 +129,8 @@ export const createInitialGameState = (): GameState => ({
   lastFiredAt: 0,
   enemySpawnAt: 1500,
   invincibleUntilMs: 2500,
-  // 初期位置 (下段中央) のエリア index。initWithState で現在位置から再計算される
-  selectedArea: 7,
+  // 初期位置 (中央エリア) のエリア index。initWithState で現在位置から再計算される
+  selectedArea: 4,
   path: [],
   microOffset: { x: 0, y: 0 },
   // エリア数は 3×3 = 9 (areas.AREA_COUNT と一致させる)

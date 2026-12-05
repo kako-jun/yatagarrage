@@ -7,7 +7,20 @@ import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
 import { showVisitCounter } from './lib/visit-counter'
 import type { IntegrationTestHook } from './testing/integrationTestHook'
-import { createInitialGameState, VIEW_HEIGHT, VIEW_WIDTH } from './types/GameState'
+import {
+PLAY_AREA_CENTER_X,
+createInitialGameState,
+VIEW_HEIGHT,
+VIEW_WIDTH,
+} from './types/GameState'
+import {
+isPortraitViewport,
+portraitStageScale,
+smoothCameraCenterX,
+stageOffsetX,
+uiLocalCenterX,
+visibleWorldWidth,
+} from './game/viewportCamera'
 
 const VIEW_ASPECT = VIEW_WIDTH / VIEW_HEIGHT
 
@@ -27,6 +40,19 @@ async function bootstrap(): Promise<void> {
     antialias: true,
   })
   root.appendChild(app.canvas)
+  // ビューポート変換 (#25 ポイント9): 'fit' = 従来の fit-inside (横向きは
+  // これのみで従来と完全同一)、'camera' = 縦向きゲーム中の高さ基準
+  // フィット + 横クロップ + カメラパン。切替時のみ renderer を
+  // リサイズし、毎フレームはステージ変換 (scale/position) の更新だけで済む
+  let stageMode: 'fit' | 'camera' = 'fit'
+  let gameSceneRef: GameScene | null = null
+  let cameraCenterX = PLAY_AREA_CENTER_X
+  const applyCameraSize = (): void => {
+    app.renderer.resize(root.clientWidth, root.clientHeight)
+    app.canvas.style.width = `${root.clientWidth}px`
+    app.canvas.style.height = `${root.clientHeight}px`
+    stageMode = 'camera'
+  }
   const resizeCanvas = (): void => {
     // フッター帯を除いた #root の領域に、アスペクト比を保って収める
     const availW = root.clientWidth
@@ -37,11 +63,17 @@ async function bootstrap(): Promise<void> {
     const displayW = Math.floor(displayH * VIEW_ASPECT)
     app.renderer.resize(displayW, displayH)
     app.stage.scale.set(displayW / VIEW_WIDTH)
+    app.stage.position.set(0, 0)
     app.canvas.style.width = `${displayW}px`
     app.canvas.style.height = `${displayH}px`
+    stageMode = 'fit'
+    gameSceneRef?.setViewportCamera(null, PLAY_AREA_CENTER_X)
   }
   resizeCanvas()
-  window.addEventListener('resize', resizeCanvas)
+  window.addEventListener('resize', () => {
+    if (stageMode === 'camera') applyCameraSize()
+    else resizeCanvas()
+  })
 
   const buildVersion = document.getElementById('build-version')
   if (buildVersion !== null) buildVersion.textContent = `v${__BUILD_DATE__}`
@@ -51,6 +83,7 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(sceneManager.world)
 
   const gameScene = new GameScene()
+  gameSceneRef = gameScene
   const debugScene = new DebugScene()
 
   const gameOverScene = new GameOverScene(() => {
@@ -87,6 +120,34 @@ async function bootstrap(): Promise<void> {
       gameScene.update(ticker)
     } else if (sceneManager.current === 'debug') {
       debugScene.update(ticker)
+    }
+    // 縦向きカメラ (#25 ポイント9): ゲーム中のみ有効。描画変換は
+    // ステージ変換ただ 1 つで、タップの getLocalPosition も同じ変換から
+    // 逆算されるため、パンしてもタップマッピングはズレない
+    const availW = root.clientWidth
+    const availH = root.clientHeight
+    const wantCamera = isPortraitViewport(availW, availH) && sceneManager.current === 'game'
+    if (wantCamera) {
+      if (stageMode !== 'camera') {
+        cameraCenterX = gameScene.cameraFocusX()
+        applyCameraSize()
+      }
+      const scale = portraitStageScale(availW, availH)
+      const visibleW = visibleWorldWidth(availW, scale)
+      cameraCenterX = smoothCameraCenterX(
+        cameraCenterX,
+        gameScene.cameraFocusX(),
+        ticker.deltaMS,
+        visibleW,
+      )
+      app.stage.scale.set(scale)
+      app.stage.position.set(stageOffsetX(cameraCenterX, scale, availW), 0)
+      // UI 層の原点は可視左端 (camLeftX) へ寄るため、中心はワールド座標の
+      // ままではなく UI ローカル座標へ変換して渡す (二重オフセット防止)
+      const camLeftX = cameraCenterX - visibleW / 2
+      gameScene.setViewportCamera(camLeftX, uiLocalCenterX(cameraCenterX, camLeftX))
+    } else if (stageMode !== 'fit') {
+      resizeCanvas()
     }
   })
 

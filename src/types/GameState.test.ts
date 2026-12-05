@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { areaCenter, areaFromPoint } from '../game/areas'
 import {
   createInitialGameState,
   ENEMY_SPAWN_Y,
@@ -19,11 +20,37 @@ describe('createInitialGameState', () => {
     expect(state.gameOver).toBe(false)
   })
 
-  it('places the player inside the play area', () => {
+  it('TC-G1: starts the player exactly at the center area center (430, 280)', () => {
     const { player } = createInitialGameState()
-    expect(player.x).toBeGreaterThanOrEqual(PLAY_AREA_LEFT)
-    expect(player.x).toBeLessThanOrEqual(PLAY_AREA_RIGHT)
-    expect(player.y).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+    expect(player.x).toBe(430)
+    expect(player.y).toBe(280)
+  })
+
+  it('TC-G2: start position equals areaCenter(4)', () => {
+    const { player } = createInitialGameState()
+    const center = areaCenter(4)
+    // areaCenter は 740/3 の割り算経由のため x に 1e-13 級の浮動小数誤差が
+    // 乗る (PLAY_AREA_CENTER_X は (60+800)/2 で厳密に 430)。幾何的な一致は
+    // 高精度の近似一致で確認する
+    expect(player.x).toBeCloseTo(center.x, 9)
+    expect(player.y).toBeCloseTo(center.y, 9)
+  })
+
+  it('TC-G3: selectedArea starts at 4 (center area)', () => {
+    const state = createInitialGameState()
+    expect(state.selectedArea).toBe(4)
+  })
+
+  it('TC-G4: areaFromPoint of the start position is 4', () => {
+    const { player } = createInitialGameState()
+    expect(areaFromPoint(player.x, player.y)).toBe(4)
+  })
+
+  it('TC-G5: start y is not the old bottom start (PLAY_AREA_BOTTOM - 50 = 510)', () => {
+    const { player } = createInitialGameState()
+    expect(PLAY_AREA_BOTTOM - 50).toBe(510)
+    expect(player.y).not.toBe(510)
+    expect(player.y).not.toBe(PLAY_AREA_BOTTOM - 50)
   })
 
   it('starts the player alive with non-zero radius', () => {

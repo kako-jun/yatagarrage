@@ -1,6 +1,6 @@
 import { areaCenter, areaRect } from './areas'
 import { clamp } from './collision'
-import { trajectoryClearance, type DangerSource } from './danger'
+import { isDangerous, trajectoryClearance, type DangerSource } from './danger'
 import type { Vec2 } from '../types/GameState'
 
 /**
@@ -49,32 +49,23 @@ export function scoreRoute(from: Vec2, route: Vec2[], bullets: DangerSource[]): 
   return Math.min(routeClearance(from, route, bullets), 220) - length * 0.05
 }
 
-/** 弾道との最小距離が最大になる経路候補を選ぶ */
+/**
+ * 経路計画 (#25 ポイント8 で簡素化): 常に目的地中心への直行のみを返す。
+ *
+ * 旧実装は弾回避のため L 字経路 (横→縦) や中央セル経由の候補をスコアで
+ * 選んでいたが、それが斜め移動で直角に迂回し中間セル中心を巡る原因だった。
+ * ポイント2以降、移動中は被弾判定自体が無い (無敵) ため、安全のための
+ * 迂回は意味を持たない。弾を「避けて見せる」演出は経路ではなく移動中の
+ * マイクロ回避オフセット (pickTransitOffset) と蛇行 (transitWeaveOffset)
+ * が担い、経路そのものは出発→目的地の直接線に一本化する。
+ * bullets 引数は呼び出し側・テストとの互換のために残すが、経路には
+ * 一切影響しない (意図的に未使用)。
+ */
 export function planPath(from: Vec2, targetIndex: number, bullets: DangerSource[]): Vec2[] {
+  void bullets
   const goal = areaCenter(targetIndex)
   if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) return []
-  const candidates: Vec2[][] = [
-    [goal],
-    [
-      { x: goal.x, y: from.y },
-      goal,
-    ],
-    [
-      { x: from.x, y: goal.y },
-      goal,
-    ],
-    [areaCenter(4), goal],
-  ]
-  let best: Vec2[] = candidates[0]
-  let bestScore = Number.NEGATIVE_INFINITY
-  for (const route of candidates) {
-    const score = scoreRoute(from, route, bullets)
-    if (score > bestScore) {
-      bestScore = score
-      best = route
-    }
-  }
-  return best
+  return [goal]
 }
 
 /**
@@ -304,6 +295,161 @@ export const TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX = 72
 /** 距離に応じて有効な移動中オフセットを返す (カットオフ以内では 0) */
 export function effectiveTransitOffset(offset: Vec2, waypointDistPx: number): Vec2 {
   return waypointDistPx > TRANSIT_OFFSET_MIN_WAYPOINT_DIST_PX ? offset : { x: 0, y: 0 }
+}
+
+/**
+ * 蛇行移動の横揺れの最大振幅 (px)。移動方向と直交する向きにだけ付ける。
+ * 追跡点へ付ける演出専用のオフセットで、移動中は被弾判定自体が無い
+ * (#25) ため実リスクは生まない。弾の近くを目に見えて掠めて通る
+ * 「ギリギリ回避」の感覚を作るのが目的
+ */
+export const WEAVE_AMPLITUDE_PX = 18
+/** 蛇行の周期 (ms)。移動速度 560px/s では波長は約 258px になる */
+export const WEAVE_PERIOD_MS = 460
+/**
+ * ウェイポイントまでこの距離 (px) を切ったら蛇行を線形に弱めて 0 にする。
+ * 終点付近で横揺れに引かれて周回・震えを起こさないため
+ * (effectiveTransitOffset のカットオフと同じ考え方)
+ */
+export const WEAVE_FADE_DISTANCE_PX = 140
+
+/**
+ * 蛇行移動: 進行方向 (dirX, dirY) と直交する向きの横揺れオフセットを返す。
+ * 時刻ベースの正弦波なので経路や乱数に依存せず決定的。到達タイミングへの
+ * 影響は、追跡点が横に最大 WEAVE_AMPLITUDE_PX ずれる分だけ進路が
+ * わずかに蛇行する程度で、移動速度そのものは変えないため数 % 以内に収まる
+ * (赤 2 つの時間差に飛び込む予測可能性を壊さない)。
+ */
+export function transitWeaveOffset(
+  dirX: number,
+  dirY: number,
+  elapsedMs: number,
+  waypointDistPx: number,
+): Vec2 {
+  const len = Math.hypot(dirX, dirY)
+  if (len === 0 || waypointDistPx <= 0) return { x: 0, y: 0 }
+  const fade = Math.min(1, waypointDistPx / WEAVE_FADE_DISTANCE_PX)
+  const sway =
+    WEAVE_AMPLITUDE_PX * Math.sin((elapsedMs * 2 * Math.PI) / WEAVE_PERIOD_MS) * fade
+  // 進行方向の右手側を正とする直交ベクトル
+  return { x: (-dirY / len) * sway, y: (dirX / len) * sway }
+}
+
+/** 待機揺れ (ホバリング) の X 方向の振幅 (px)。描画専用 */
+export const HOVER_SWAY_X_PX = 3
+/** 待機揺れの Y 方向の振幅 (px)。描画専用 */
+export const HOVER_SWAY_Y_PX = 2.5
+/** 待機揺れの X 方向の周期 (ms)。Y とずらして単調な楕円運動にしない */
+export const HOVER_SWAY_X_PERIOD_MS = 3900
+/** 待機揺れの Y 方向の周期 (ms) */
+export const HOVER_SWAY_Y_PERIOD_MS = 2700
+
+/**
+ * 待機揺れ: 静止中もカラスが常にわずかに揺らぐための描画オフセット。
+ * 論理位置には一切加えないため、エリア判定 (areaFromPoint による所在
+ * セル) が揺れで隣セルに誤認されることはない。振幅はマイクロ回避の
+ * 移動 (数十 px) より十分小さく、合成してもジッターにはならない
+ */
+export function hoverSwayOffset(elapsedMs: number): Vec2 {
+  return {
+    x: HOVER_SWAY_X_PX * Math.sin((elapsedMs * 2 * Math.PI) / HOVER_SWAY_X_PERIOD_MS),
+    y: HOVER_SWAY_Y_PX * Math.sin((elapsedMs * 2 * Math.PI) / HOVER_SWAY_Y_PERIOD_MS),
+  }
+}
+
+/**
+ * 長距離移動ボーナス (#25 ポイント7): 1 回の移動で 2 マス以上動いたら付与。
+ * 距離はチェビシェフ距離 (縦・横の差の大きい方) で測る: 斜め 2 マスは
+ * 実際に約 2.8 マス分の移動であり長距離として数える一方、斜め 1 マス
+ * (実距離約 1.4 マス) はマンハッタン距離 >= 2 だと誤って数えてしまうため、
+ * 「2 マス以上」を素直に表すチェビシェフを採用した。
+ */
+export const LONG_MOVE_MIN_CHEBYSHEV = 2
+/**
+ * ボーナス値: 神回避 +50 (危険を抜けた報酬) より小さく、生存 10/秒の
+ * 3 秒分。長距離移動は神回避の「ついで」に起きることも多いため、
+ * 単独で神回避を超えない値に抑えた
+ */
+export const LONG_MOVE_BONUS = 30
+
+/** 2 エリア間のチェビシェフ距離 (マス数) */
+export function areaChebyshevDistance(a: number, b: number): number {
+  const dc = Math.abs((a % 3) - (b % 3))
+  const dr = Math.abs(Math.floor(a / 3) - Math.floor(b / 3))
+  return Math.max(dc, dr)
+}
+
+/**
+ * 長距離移動ボーナスの評価 (純粋関数)。目的地ベースで判定するため、
+ * 経路の形 (直行・迂回) には一切依存しない (#25 ポイント8 との整合)。
+ *
+ * 稼ぎ対策: 出発エリアが選択時点で赤 (危険) の場合に限る。危険の無い
+ * 長距離往復では一切付かず、付くのは「赤から大胆に逃げる」移動だけ。
+ * さらに付与は目的地への到達時点 (GameScene 側) に限るため、選択の
+ * 連打や途中での引き返しでは稼げない。クールダウンは設けない:
+ * 赤エリアに居続けること自体が被弾リスクであり、追加の縛りは不要と判断した
+ */
+export function evaluateLongMoveBonus(
+  fromArea: number,
+  toArea: number,
+  originDangerous: boolean,
+): number {
+  if (!originDangerous) return 0
+  return areaChebyshevDistance(fromArea, toArea) >= LONG_MOVE_MIN_CHEBYSHEV ? LONG_MOVE_BONUS : 0
+}
+
+/**
+ * 長距離移動ボーナスの保留状態 (純粋データ)。選択時に beginPendingLongMove
+ * で作り、到達時に evaluateLongMoveArrival で評価して破棄する。
+ * GameScene はこの値の保持とライフサイクルだけを担う。
+ */
+export type PendingLongMove = {
+  /** 出発エリア: 移動開始時点でプレイヤーが滞在していたエリア */
+  fromArea: number
+  /** 目的地エリア */
+  toArea: number
+  /** 出発エリアが移動開始時点で赤 (危険) だったか */
+  originDangerous: boolean
+}
+
+/**
+ * エリア選択時に保留状態を作る (純粋関数)。
+ *
+ * 起点 (fromArea / originDangerous) の決め方:
+ * - 移動中でない (inTransit = false) 場合: 現在の物理エリアが起点。
+ *   そのエリアの危険度は dangerScores から引く。
+ * - 移動中の再選択 (inTransit = true で current が残っている) 場合:
+ *   起点は current のものを引き継ぐ。物理位置から取り直すと、通過中の
+ *   セルが起点になり「滞在していた出発エリアが赤」という意味が崩れ、
+ *   実態のないボーナスが付きうるため。再選択で変わるのは目的地だけ。
+ * - 移動中でも current が無い (復元直後等) 場合は物理エリアにフォール
+ *   バックする。
+ */
+export function beginPendingLongMove(
+  current: PendingLongMove | null,
+  inTransit: boolean,
+  physicalArea: number,
+  toArea: number,
+  dangerScores: readonly number[],
+): PendingLongMove {
+  if (inTransit && current !== null) {
+    return { fromArea: current.fromArea, toArea, originDangerous: current.originDangerous }
+  }
+  return {
+    fromArea: physicalArea,
+    toArea,
+    originDangerous: isDangerous(dangerScores[physicalArea] ?? 0),
+  }
+}
+
+/**
+ * 到達時の評価 (純粋関数)。経路が尽きた時点でプレイヤーが目的地エリアに
+ * 居れば evaluateLongMoveBonus の値を、居なければ 0 を返す。
+ * 保留状態の破棄そのものは呼び出し側の責務 (評価したら必ず破棄する)。
+ */
+export function evaluateLongMoveArrival(pending: PendingLongMove, arrivedArea: number): number {
+  if (arrivedArea !== pending.toArea) return 0
+  return evaluateLongMoveBonus(pending.fromArea, pending.toArea, pending.originDangerous)
 }
 
 /**

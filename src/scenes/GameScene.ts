@@ -10,11 +10,15 @@ areaNumber,
 areaRect,
 } from '../game/areas'
 import {
+beginPendingLongMove,
 effectiveTransitOffset,
+evaluateLongMoveArrival,
+hoverSwayOffset,
 pickMicroOffset,
 pickTransitOffset,
 planPath,
-replanTransit,
+transitWeaveOffset,
+type PendingLongMove,
 } from '../game/areaControl'
 import { applyBulletBehaviors} from '../game/bulletBehaviors'
 import { clamp} from '../game/collision'
@@ -26,9 +30,24 @@ RED_GRACE_MS,
 updateDangerTracking,
 } from '../game/danger'
 import { GravityField} from '../game/GravityField'
+import {
+hitDartPosition,
+planHitDart,
+type HitDartPlan,
+advanceHitCinematic,
+cinematicGameDeltaMs,
+hitCinematicCamera,
+hitCinematicCanSkip,
+isPlayerFrozen,
+survivalScoreAccrues,
+HIT_CINEMATIC_DURATION_MS,
+} from '../game/hitPresentation'
+import { playHitSound } from '../game/hitSound'
+import { cinematicViewFromViewport } from '../game/viewportCamera'
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
+import { captionBandRect } from '../game/newsCaption'
 import {
 ENEMY_SPAWN_MAX_ATTEMPTS,
 FIZZLE_CHECK_INTERVAL_MS,
@@ -52,6 +71,7 @@ PLAY_AREA_TOP,
 TWO_STAGE_AIM_SPEED,
 VIEW_HEIGHT,
 VIEW_WIDTH,
+type Vec2,
 } from '../types/GameState'
 
 const ENEMY_SPAWN_INTERVAL_MS = 1000
@@ -119,6 +139,12 @@ const TICKER_SEPARATOR = '　／　'
 const TICKER_SPEED_PX = 72
 const TICKER_LEFT = 120
 
+/** 右上 LIVE バッジの寸法と余白 (px)。可視領域の右端からこの余白で置く */
+const LIVE_BADGE_WIDTH = 166
+const LIVE_BADGE_HEIGHT = 26
+const LIVE_BADGE_TOP = 10
+const LIVE_BADGE_RIGHT_MARGIN = 10
+
 /** 上部スーパーの光学センタリング目標: L 字左帯を除いた映像エリアの左右中心 */
 const NEWS_SUPER_CENTER_X = PLAY_AREA_CENTER_X
 
@@ -141,6 +167,8 @@ private input: Input
 private gravity: GravityField
 private spawnGuard = new SpawnGuard()
 private background = new AerialBackground()
+/** カメラ演出用レイヤー: 背景とプレイ層を包み、シネマティックのズームはここへ適用する (UI 層は包まない) */
+private worldLayer = new Container()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
 private trailLayer = new TrailLayer()
@@ -154,18 +182,23 @@ private newsInkOffsetCache = new Map<string, number>()
 private newsAppliedOffsets: number[] = []
 private captionBand!: Graphics
 private captionText!: Text
+private liveBadge!: Graphics
+private liveBadgeText!: Text
 private tickerText!: Text
 private tickerCopyWidth = 0
 /** 選択フィードバック: フラッシュ中のエリア index と表示期限 (ms) */
 private selectionFlashArea = -1
 private selectionFlashUntil = 0
-/** 移動中再計画の最終チェック時刻 (ms)。areaControl.replanTransit へ渡す */
-private lastReplanCheckMs = 0
-/** 危険時再計画を最後に行った時刻 (ms)。未実施なら null (初回検知は即時) */
-private lastDangerReplanMs: number | null = null
 /** 移動中マイクロ回避の横オフセット (現在位置からの相対 px) */
 private transitOffset = { x: 0, y: 0 }
 private transitSampleAt = 0
+/** 被弾演出ダート (#25 ポイント6): 現在の計画と開始位置アンカー */
+private hitDartPlan: HitDartPlan | null = null
+private hitDartAnchor: Vec2 | null = null
+/** 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点 */
+private hitCinematic: { elapsedRealMs: number; focus: Vec2; skipRequested: boolean } | null = null
+/** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
+private pendingLongMove: PendingLongMove | null = null
 private nextEntityId = 1
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
@@ -176,6 +209,22 @@ private rng: () => number
 private microSampleAt = 0
 /** セーフティネット (spawnGuard.planFizzle) の次回判定時刻 */
 private nextFizzleCheckAt = 0
+/** ビューポートカメラ (#25 ポイント9) で UI を可視領域へ寄せる際の中心 x (UI 層ローカル座標) */
+private uiCenterX = NEWS_SUPER_CENTER_X
+/** UI 層ローカル座標での可視領域の右端 x。横向きでは VIEW_WIDTH、縦向きでは可視幅 */
+private uiVisibleRightX = VIEW_WIDTH
+/**
+ * ビューポートカメラの可視窓 (setViewportCamera で受け取る)。
+ * main.ts の ticker は update() を先に実行し setViewportCamera は
+ * その後に呼ぶため、シネマティックが使うのは前フレームに受け取った
+ * 窓になる。被弾後はカメラ目標 (カラスの位置) が静止しパンが収束
+ * するため、この 1 フレーム遅れに実害はない。
+ * 被弾シネマティックのズームはステージ変換の内側で合成されるため、
+ * focus の寄せ先は画面全体ではなくこの窓の中心でなければならない
+ * (viewportCamera.cinematicViewFromViewport で変換して使う)
+ */
+private viewportCamLeftX: number | null = null
+private viewportLocalCenterX = VIEW_WIDTH / 2
 private newsShown = ''
 private captionShown = ''
 private captionVisible = false
@@ -188,8 +237,9 @@ this.input = new Input()
 // 通常ゲームでは出さない（重力の効果自体はそのまま効く）。
 this.gravity = new GravityField({ showMarkers: false })
 
-this.addChild(this.background.container)
-this.addChild(this.playLayer)
+this.addChild(this.worldLayer)
+this.worldLayer.addChild(this.background.container)
+this.worldLayer.addChild(this.playLayer)
 this.playLayer.addChild(this.gridGraphics)
 this.playLayer.addChild(this.trailLayer.container)
 this.playLayer.addChild(this.gravity.container)
@@ -203,6 +253,14 @@ this.addChild(this.uiLayer)
 this.input.attachPointer(this, VIEW_WIDTH, VIEW_HEIGHT)
 this.input.onAction(action => {
 if (!this.state || this.state.gameOver) return
+if (this.hitCinematic !== null) {
+// シネマティック中の入力はエリア選択にしない。最小時間経過後の
+// 任意入力はスキップとして扱う (#25)
+if (hitCinematicCanSkip(this.hitCinematic.elapsedRealMs)) {
+this.hitCinematic.skipRequested = true
+}
+return
+}
 // UI 帯 (L 字の左帯・下帯) へのタップはエリア選択にしない。
 // プレイエリアの矩形の外側は無視する
 if (
@@ -219,6 +277,12 @@ this.selectArea(areaFromPoint(action.x, action.y))
 // テンキー / 数字キー: キーの数字 = エリア表示番号
 window.addEventListener('keydown', event => {
 if (!this.visible ||!this.state || this.state.gameOver) return
+if (this.hitCinematic !== null) {
+if (hitCinematicCanSkip(this.hitCinematic.elapsedRealMs)) {
+this.hitCinematic.skipRequested = true
+}
+return
+}
 const index = areaIndexFromKeyCode(event.code)
 if (index!== null) {
 event.preventDefault()
@@ -246,17 +310,18 @@ state.nextScoreAt = state.elapsedMs + 1000
 this.microSampleAt = 0
 this.selectionFlashArea = -1
 this.selectionFlashUntil = 0
-// 再計画・横オフセットの時刻基準も nextScoreAt と同様に復元された
-// 経過時刻から導出する。0 に戻すと復元 state で初回フレームに
-// 不要な再計画・再サンプルが走る
-this.lastReplanCheckMs = state.elapsedMs
-this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = state.elapsedMs
+this.hitDartPlan = null
+this.hitDartAnchor = null
 // セーフティネットの時刻基準も同様に復元された経過時刻から導出して
 // 統一する (0 でも elapsedMs でも、復元直後の初回フレームに長期
 // ネットが走る点は変わらない)
 this.nextFizzleCheckAt = state.elapsedMs
+this.hitCinematic = null
+this.pendingLongMove = null
+this.worldLayer.scale.set(1)
+this.worldLayer.position.set(0, 0)
 state.newsPriority = null
 this.newsShown = ''
 this.captionShown = ''
@@ -272,8 +337,38 @@ this.setNews('八咫烏\n会場上空に出現', 3500)
 
 update(ticker: Ticker): void {
 if (!this.state) return
-const deltaMs = ticker.deltaMS
+const realDeltaMs = ticker.deltaMS
 if (this.state.gameOver) return
+
+// 被弾シネマティック (#25 ポイント6拡張): 実時間で 5 秒数え、
+// ゲーム内時間はスローモーション倍率で進める。終了 (またはスキップ)
+// で初めてゲームオーバーにする。判定は既に確定済みで、ここは演出のみ
+if (this.hitCinematic !== null) {
+const advanced = advanceHitCinematic(
+this.hitCinematic.elapsedRealMs,
+realDeltaMs,
+this.hitCinematic.skipRequested,
+)
+this.hitCinematic.elapsedRealMs = advanced.elapsedRealMs
+if (advanced.finished) {
+this.finishHitCinematic()
+return
+}
+// ズームの寄せ先は画面全体の中心ではなく、ビューポートカメラが
+// 実際に見せている窓の中心 (縦向きでは横クロップされた可視矩形)。
+// 画面全体基準で寄せると、ステージ変換との合成で focus が縦向きの
+// 可視窓の外/端へ押し出され、落ち着いた拡大図でカラスが見えなくなる
+const cineView = cinematicViewFromViewport(this.viewportCamLeftX, this.viewportLocalCenterX)
+const cam = hitCinematicCamera(
+this.hitCinematic.focus,
+this.hitCinematic.elapsedRealMs / HIT_CINEMATIC_DURATION_MS,
+cineView.center,
+cineView.size,
+)
+this.worldLayer.scale.set(cam.zoom)
+this.worldLayer.position.set(cam.x, cam.y)
+}
+const deltaMs = cinematicGameDeltaMs(realDeltaMs, this.hitCinematic !== null)
 
 this.state.elapsedMs += deltaMs
 
@@ -293,9 +388,46 @@ this.drawGrid()
 this.updateNewsAndCaptions()
 this.updateUI()
 
-if (!this.state.player.alive &&!this.state.gameOver) {
+if (!this.state.player.alive &&!this.state.gameOver && this.hitCinematic === null) {
 this.state.gameOver = true
 this.onGameOver?.(this.state.score)
+}
+}
+
+/** シネマティック終了: カメラを戻し、ゲームオーバー画面へ進む */
+private finishHitCinematic(): void {
+if (!this.state) return
+this.hitCinematic = null
+this.worldLayer.scale.set(1)
+this.worldLayer.position.set(0, 0)
+this.state.gameOver = true
+this.onGameOver?.(this.state.score)
+}
+
+/**
+ * シネマティック開始 (playerHit が初めて立ったフレームで 1 回だけ)。
+ * 被弾音を接触の瞬間に鳴らし、フォールバック (clamped / burst) では
+ * カラスの位置に花火のパフを出して接触の絵を補う
+ */
+private startHitCinematic(plan: HitDartPlan | null): void {
+if (!this.state) return
+const state = this.state
+playHitSound()
+if (plan !== null && plan.mode !== 'intercept') {
+const bullet = state.enemyBullets.find(b => b.id === plan.bulletId)
+this.fizzleLayer.spawn(
+state.player.x,
+state.player.y,
+bullet?.color ?? COLORS.enemyBullet,
+bullet?.size ?? 6,
+bullet?.id ?? 9999,
+state.elapsedMs,
+)
+}
+this.hitCinematic = {
+elapsedRealMs: 0,
+focus: { x: state.player.x, y: state.player.y },
+skipRequested: false,
 }
 }
 
@@ -306,6 +438,46 @@ this.onGameOver?.(this.state.score)
  * 危険度計算・スポーン時ガード・セーフティネット等のゲームルール自体は
  * 迂回しない (injectBullet は本物の spawnEnemyBullet を通す)。
  */
+/** ビューポートカメラの追従対象 (カラスの論理位置 x) */
+cameraFocusX(): number {
+return this.state?.player.x ?? PLAY_AREA_CENTER_X
+}
+
+/**
+ * 縦向きカメラの可視領域を UI 層へ伝える (#25 ポイント9)。
+ * camLeftX = 可視領域の左端 (ワールド座標)。UI 層をその分だけ寄せ、
+ * L 字フレームと上部スーパーがクロップ下でも画面内に残るようにする。
+ * localCenterX = UI 層のローカル座標 (原点 = 可視領域の左端) での中心。
+ * UI 層の子はローカル座標で置かれるため、中心もローカル座標で受け取る
+ * (ワールド座標のカメラ中心をそのまま使うと camLeftX 分だけ二重にずれる)。
+ * 横向き (従来表示) では null を渡し、UI は従来位置に戻る
+ */
+setViewportCamera(camLeftX: number | null, localCenterX: number): void {
+this.viewportCamLeftX = camLeftX
+this.viewportLocalCenterX = localCenterX
+this.uiLayer.position.x = camLeftX ?? 0
+// 可視領域の右端 (UI ローカル座標): 縦向きでは中心 = 可視幅 / 2 なので
+// 右端は localCenterX * 2。横向き (camLeftX = null) では画面幅そのもの
+const visibleRightX = camLeftX === null ? VIEW_WIDTH : localCenterX * 2
+if (this.uiVisibleRightX !== visibleRightX) {
+this.uiVisibleRightX = visibleRightX
+this.layoutLiveBadge()
+}
+if (this.uiCenterX !== localCenterX) {
+this.uiCenterX = localCenterX
+// 字幕テキストも帯と同じ中心へ追従させる (buildUI 時の初期位置のままでは
+// 中心が変わったときに帯とテキストが食い違う)
+this.captionText.x = localCenterX
+// 字幕帯も同じ中心へ即座に引き直す。帯は字幕の表示切替時にしか
+// 描かれないため、ここで引き直さないと最大で次の字幕サイクルまで
+// 帯だけ旧中心に残る
+if (this.captionVisible) this.drawCaptionBand()
+// スーパーと字幕のセンタリングを新しい中心で引き直す
+this.newsShown = ''
+this.captionShown = ''
+}
+}
+
 createTestHook(): GameSceneTestHook {
 let steppedFrames = 0
 let rngCalls = 0
@@ -387,19 +559,33 @@ rngCallCount: () => rngCalls,
 
 // ---------------------------------------------------------------- 9エリア
 
-/** エリア選択: 経路は弾を避けるよう自動で組む (直線で突っ切らない) */
+/**
+ * エリア選択: 経路は目的地中心への直行のみ (#25 ポイント8)。
+ * 弾を避けて見せるのは経路ではなく、移動中のマイクロ回避オフセットと
+ * 蛇行が担う (移動中は被弾判定自体が無いため、回避は演出として行う)
+ */
 private selectArea(index: number): void {
 if (!this.state) return
 const player = this.state.player
+// 新しい移動を始めたら被弾演出ダートは破棄する (移動中は判定自体が凍結する)
+this.hitDartPlan = null
+this.hitDartAnchor = null
 // 神回避ボーナスはここでは付けない。選択の連打で稼げてしまうため、
 // 実際に危険エリアの外へ出た時点で updateDanger が付与する
+// 長距離移動ボーナス (#25 ポイント7) も同じ考え方で、ここでは
+// 出発エリアとその危険度だけを記録し、付与は到達時に行う。
+// 移動中の再選択では起点を物理位置から取り直さず、移動開始時の
+// 起点を引き継ぐ (beginPendingLongMove が判定する)
+this.pendingLongMove = beginPendingLongMove(
+this.pendingLongMove,
+this.state.path.length > 0,
+areaFromPoint(player.x, player.y),
+index,
+this.state.dangerScores,
+)
 this.state.selectedArea = index
 this.state.path = planPath({ x: player.x, y: player.y}, index, this.state.enemyBullets)
 this.microSampleAt = 0
-// 移動中再計画のチェック基準と横オフセットは選択のたびに初期化する
-// (危険時再計画の履歴も消し、新経路での危険の初回検知は即時にする)
-this.lastReplanCheckMs = this.state.elapsedMs
-this.lastDangerReplanMs = null
 this.transitOffset = { x: 0, y: 0 }
 this.transitSampleAt = 0
 // 選択フィードバックは「タップした点」ではなく「選択したエリア」に出す。
@@ -411,29 +597,36 @@ this.selectionFlashUntil = this.state.elapsedMs + SELECTION_FLASH_MS
 
 private updatePlayerMovement(deltaMs: number): void {
 if (!this.state) return
+// 被弾確定後・シネマティック中はカラスの位置と速度を凍結する。
+// 経路が空のためエリア内マイクロ回避ブランチに入り、接触点
+// (シネマティックの focus) からカラスが離れていくのを防ぐ。
+// 速度の書き戻しも含め、死後は player.x/y/vx/vy を一切変えない
+if (isPlayerFrozen(this.state.player.alive, this.hitCinematic !== null)) return
 const dt = deltaMs / 1000
 const player = this.state.player
 const startX = player.x
 const startY = player.y
 
-if (this.state.path.length > 0) {
-// 移動中の継続再計画: 選択時の弾スナップショットで組んだ経路を
-// 盲従せず、現在の弾で残り経路を評価し直す。目標エリアは不変。
-// 判定 (間隔・危険検知・差し替えマージン) は areaControl.replanTransit
-const replan = replanTransit(
-{ x: player.x, y: player.y },
-this.state.path,
-this.state.selectedArea,
-this.state.enemyBullets,
+// 被弾演出ダート (#25 ポイント6): 計画がある間は通常のマイクロ回避を
+// 止め、アンカーから目標へ ease-in で連続的に進む (位置の跳びは無い)。
+// 目標は所在セル内にクランプ済みなので所在セルは変わらない
+const dartActive =
+this.hitDartPlan !== null && this.hitDartAnchor !== null && this.state.path.length === 0
+if (dartActive) {
+const pos = hitDartPosition(
+this.hitDartAnchor as Vec2,
+(this.hitDartPlan as HitDartPlan).target,
+(this.hitDartPlan as HitDartPlan).startMs,
+(this.hitDartPlan as HitDartPlan).deadlineMs,
 this.state.elapsedMs,
-this.lastReplanCheckMs,
-this.lastDangerReplanMs,
 )
-this.state.path = replan.path
-this.lastReplanCheckMs = replan.nextCheckMs
-this.lastDangerReplanMs = replan.nextDangerReplanMs
+player.x = pos.x
+player.y = pos.y
 }
-if (this.state.path.length > 0) {
+
+if (dartActive) {
+// ダート中は経路追従もマイクロ回避もしない (下のクランプと速度書き戻しのみ)
+} else if (this.state.path.length > 0) {
 const target = this.state.path[0]
 const dx = target.x - player.x
 const dy = target.y - player.y
@@ -458,8 +651,12 @@ this.transitOffset,
 )
 }
 const off = effectiveTransitOffset(this.transitOffset, dist)
-const aimX = target.x + off.x
-const aimY = target.y + off.y
+// 蛇行 (#25): 進行方向と直交する横揺れを追跡点へ加え、鳥らしく
+// 弾の近くを縫って進ませる。移動中は被弾判定が無いため実リスクは
+// 増えず、移動速度も変えないので到達タイミングはほぼ従来通り
+const weave = transitWeaveOffset(dx, dy, this.state.elapsedMs, dist)
+const aimX = target.x + off.x + weave.x
+const aimY = target.y + off.y + weave.y
 const adx = aimX - player.x
 const ady = aimY - player.y
 const adist = Math.hypot(adx, ady)
@@ -490,6 +687,19 @@ player.y += (dy / dist) * move
 
 player.x = clamp(player.x, PLAY_AREA_LEFT + player.radius, PLAY_AREA_RIGHT - player.radius)
 player.y = clamp(player.y, PLAY_AREA_TOP + player.radius, PLAY_AREA_BOTTOM - player.radius)
+
+// 長距離移動ボーナスの到達判定 (#25 ポイント7): 経路が尽きたフレームで
+// 目的地エリアに居れば評価する。途中で別の選択をすれば pending は
+// 上書きされるため、引き返しや連打では付かない
+if (this.pendingLongMove !== null && this.state.path.length === 0) {
+const pending = this.pendingLongMove
+this.pendingLongMove = null
+const bonus = evaluateLongMoveArrival(pending, areaFromPoint(player.x, player.y))
+if (bonus > 0) {
+this.state.score += bonus
+this.setNews(`長距離移動\n再配置ボーナス +${bonus}`, 2200)
+}
+}
 
 // 実効速度を書き戻す: 自動移動 (経路追従・マイクロ回避とも) は位置を
 // 直接書き換えるため、このままでは player.vx/vy が常に 0 になり、
@@ -552,6 +762,9 @@ return false
 /**
  * 実際の弾の分布から危険度を算出し、赤エリア滞留 1 秒で被弾にする。
  * 滞留タイマーと赤エピソードの進行は danger.updateDangerTracking が担う。
+ * 被弾はこの経路のみ (#25): 弾とカラスの接触では被弾しない。
+ * エリア間移動中 (path が残っている間) は inTransit を渡し、滞留の
+ * 蓄積・判定を完全に止める。判定は落ち着いたエリアで再開する。
  * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
  * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
  */
@@ -571,6 +784,7 @@ state.dangerScores,
 playerArea,
 state.elapsedMs,
 state.invincibleUntilMs,
+state.path.length > 0,
 )
 state.redSince = result.redSince
 state.redEpisodeActive = result.redEpisodeActive
@@ -583,12 +797,49 @@ state.score += ESCAPE_BONUS
 this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
 }
 if (result.playerHit) {
+const plan = this.hitDartPlan
+this.hitDartPlan = null
+this.hitDartAnchor = null
+if (state.player.alive) {
+this.startHitCinematic(plan)
+}
 state.player.alive = false
+} else {
+// 被弾演出ダートの計画 (#25 ポイント6): 判定には一切触れず、
+// 赤グレース終盤だけ計画を立てる。移動中・無敵中は対象外
+const canDart =
+state.path.length === 0 && state.elapsedMs >= state.invincibleUntilMs && state.player.alive
+const planned = canDart
+? planHitDart(
+{ x: state.player.x, y: state.player.y },
+playerArea,
+state.enemyBullets,
+state.redSince[playerArea],
+state.elapsedMs,
+)
+: null
+if (planned === null) {
+this.hitDartPlan = null
+this.hitDartAnchor = null
+} else if (
+this.hitDartPlan === null ||
+this.hitDartAnchor === null ||
+this.hitDartPlan.deadlineMs !== planned.deadlineMs
+) {
+// 新規採用: アンカーは現在位置、開始時刻は今 (この瞬間から連続に動き出す)
+this.hitDartAnchor = { x: state.player.x, y: state.player.y }
+this.hitDartPlan = { ...planned, startMs: state.elapsedMs }
+} else {
+// 継続中: 目標だけ最新化する (弾の実位置に追従。アンカーと開始時刻は不変)
+this.hitDartPlan = { ...planned, startMs: this.hitDartPlan.startMs }
+}
 }
 }
 
 private updateSurvivalScore(): void {
 if (!this.state) return
+// 判定確定後は生存スコアを加算しない (位置凍結と同じゲーティング原則)
+if (!survivalScoreAccrues(this.state.player.alive, this.hitCinematic !== null)) return
 while (this.state.elapsedMs >= this.state.nextScoreAt) {
 this.state.score += SCORE_PER_SECOND
 this.state.nextScoreAt += 1000
@@ -700,25 +951,22 @@ align: 'center',
 },
 })
 this.captionText.anchor.set(0.5, 0.5)
-this.captionText.x = PLAY_AREA_CENTER_X
+this.captionText.x = this.uiCenterX
 this.captionText.y = PLAY_AREA_BOTTOM - 24
 this.uiLayer.addChild(this.captionText)
 
-// 右上の生中継バッジ
-const bug = new Graphics()
-bug
-.rect(VIEW_WIDTH - 176, 10, 166, 26)
-.fill({ color: 0x000000, alpha: 0.55})
-.stroke({ width: 1, color: COLORS.newsRed})
-this.uiLayer.addChild(bug)
-const bugText = new Text({
+// 右上の生中継バッジ: 可視領域の右端基準で置く (layoutLiveBadge)。
+// ワールド右端 (VIEW_WIDTH) 固定だと、縦向きの横クロップでは
+// バッジが可視領域の外に出てしまう
+this.liveBadge = new Graphics()
+this.uiLayer.addChild(this.liveBadge)
+this.liveBadgeText = new Text({
 text: 'LIVE 花火大会 上空',
 style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 13, fill: 0xffffff, fontWeight: 'bold'},
 })
-bugText.anchor.set(0, 0.5)
-bugText.x = VIEW_WIDTH - 166
-bugText.y = 23
-this.uiLayer.addChild(bugText)
+this.liveBadgeText.anchor.set(0, 0.5)
+this.uiLayer.addChild(this.liveBadgeText)
+this.layoutLiveBadge()
 
 this.scoreText = new Text({
 text: 'スコア: 0',
@@ -735,6 +983,33 @@ style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xbfe3ff},
 this.areaText.x = PLAY_AREA_LEFT + 16
 this.areaText.y = 40
 this.uiLayer.addChild(this.areaText)
+}
+
+/**
+ * 右上 LIVE バッジを可視領域の右端基準で引き直す。
+ * 可視幅がバッジ幅 + 余白より狭い場合は左端に張り付ける (画面外へは出さない)
+ */
+private layoutLiveBadge(): void {
+const x = Math.max(
+0,
+this.uiVisibleRightX - LIVE_BADGE_RIGHT_MARGIN - LIVE_BADGE_WIDTH,
+)
+this.liveBadge.clear()
+this.liveBadge
+.rect(x, LIVE_BADGE_TOP, LIVE_BADGE_WIDTH, LIVE_BADGE_HEIGHT)
+.fill({ color: 0x000000, alpha: 0.55})
+.stroke({ width: 1, color: COLORS.newsRed})
+this.liveBadgeText.x = x + 10
+this.liveBadgeText.y = LIVE_BADGE_TOP + LIVE_BADGE_HEIGHT / 2
+}
+
+/** 字幕帯を現在の UI 中心とテキスト幅で引き直す (幾何は newsCaption の純粋関数) */
+private drawCaptionBand(): void {
+const rect = captionBandRect(this.uiCenterX, this.captionText.width, PLAY_AREA_BOTTOM)
+this.captionBand.clear()
+this.captionBand
+.rect(rect.x, rect.y, rect.width, rect.height)
+.fill({ color: 0x000000, alpha: 0.85})
 }
 
 private updateUI(): void {
@@ -787,7 +1062,7 @@ const applied = rendered ?? this.measureNewsInkOffset(lines[i])
 this.newsAppliedOffsets[i] = applied
 // +0.5 はラスタライズ時の半画素丸めの補償 (実測で補正後の残差が
 // -1.0px に張り付いたため、その分を先回りして足している)
-t.x = NEWS_SUPER_CENTER_X - applied + 0.5
+t.x = this.uiCenterX - applied + 0.5
 t.y = 42 + i * 33
 })
 }
@@ -806,7 +1081,7 @@ const rendered = this.measureRenderedInkOffset(t)
 if (rendered === null) return
 if (this.newsAppliedOffsets[i] !== rendered) {
 this.newsAppliedOffsets[i] = rendered
-t.x = NEWS_SUPER_CENTER_X - rendered + 0.5
+t.x = this.uiCenterX - rendered + 0.5
 }
 })
 }
@@ -932,13 +1207,7 @@ this.captionVisible = true
 this.captionText.text = line.text
 this.captionText.style.fill = line.speaker === 'kaisetsu'? 0xffea00: 0xffffff
 this.captionText.visible = true
-const centerX = PLAY_AREA_CENTER_X
-const bandW = this.captionText.width + 36
-const bandH = 36
-this.captionBand.clear()
-this.captionBand
-.rect(centerX - bandW / 2, PLAY_AREA_BOTTOM - 42, bandW, bandH)
-.fill({ color: 0x000000, alpha: 0.85})
+this.drawCaptionBand()
 } else if (!visible && this.captionVisible) {
 this.captionVisible = false
 this.captionText.visible = false
@@ -1003,8 +1272,10 @@ color: COLORS.player,
 alpha: glow * (0.35 + 0.65 * glow),
 })
 }
-// 自機が赤エリアにいる間、残り猶予を上端バーで示す
-if (i === playerArea && state.redSince[i]!== null) {
+// 自機が赤エリアにいる間、残り猶予を上端バーで示す。
+// 移動中は滞留タイマーが凍結している (#25) のでバーも出さない
+// (通過中のセルで残り時間が減って見えるのは誤解を招くため)
+if (i === playerArea && state.path.length === 0 && state.redSince[i]!== null) {
 const remain = 1 - (state.elapsedMs - (state.redSince[i] as number)) / RED_GRACE_MS
 if (remain > 0) {
 g.rect(rect.x, rect.y, rect.width * remain, 6).fill({ color: 0xffffff, alpha: 0.9})
@@ -1226,7 +1497,7 @@ if (!this.state) return
 const state = this.state
 const player = state.player
 
-if (player.alive) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
+if (player.alive || this.hitCinematic !== null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
 for (const enemy of state.enemies) {
 this.trailLayer.add(enemy.id, enemy.x, enemy.y, COLORS.enemy, 4)
 }
@@ -1238,7 +1509,7 @@ this.fizzleLayer.update(state.elapsedMs)
 
 const g = this.entityGraphics
 g.clear()
-if (player.alive) {
+if (player.alive || this.hitCinematic !== null) {
 this.drawCrow(g, state.elapsedMs)
 }
 for (const enemy of state.enemies) {
@@ -1269,14 +1540,20 @@ this.state.elapsedMs < this.state.invincibleUntilMs
 : 1
 const flap = Math.sin(elapsedMs * 0.018) * 5
 const haloPulse = 1 + 0.07 * Math.sin(elapsedMs * 0.004)
+// 待機揺れ (#25): 描画位置だけをわずかに揺らす。論理位置 (player.x/y)
+// には加えないため、エリア判定が揺れで隣セルに誤認されることはない。
+// 移動中も同じ揺れが乗り、ホバリング感が途切れない
+const sway = hoverSwayOffset(elapsedMs)
+const cx = player.x + sway.x
+const cy = player.y + sway.y
 // ハロー (背後の柔らかい光。明るい背景でも暗い背景でも自機の居場所を作る)
-g.circle(player.x, player.y, 27 * haloPulse).fill({ color: COLORS.player, alpha: 0.07 * blink})
-g.circle(player.x, player.y, 18 * haloPulse).fill({ color: COLORS.player, alpha: 0.1 * blink})
+g.circle(cx, cy, 27 * haloPulse).fill({ color: COLORS.player, alpha: 0.07 * blink})
+g.circle(cx, cy, 18 * haloPulse).fill({ color: COLORS.player, alpha: 0.1 * blink})
 // 影 (見下ろし視点の高度感。v8 で少し濃く・大きくして接地を強める)
-g.ellipse(player.x, player.y + 20, 17, 6.5).fill({ color: 0x000000, alpha: 0.45 * blink})
+g.ellipse(cx, cy + 20, 17, 6.5).fill({ color: 0x000000, alpha: 0.45 * blink})
 // 足元の脈動リング (影の縁を光らせる程度の、控えめな鼓動)
 const ringPulse = 0.38 + 0.18 * Math.sin(elapsedMs * 0.005)
-g.ellipse(player.x, player.y + 20, 19, 7.5).stroke({
+g.ellipse(cx, cy + 20, 19, 7.5).stroke({
 width: 1.6,
 color: COLORS.player,
 alpha: ringPulse * blink,
@@ -1284,40 +1561,40 @@ alpha: ringPulse * blink,
 const wingStroke = { width: 1.6, color: 0xbfefff, alpha: 0.85 * blink }
 // 翼 (塗り + 明るいリム)
 const leftWing = [
-player.x - 4,
-player.y - 2,
-player.x - 24,
-player.y - 8 - flap,
-player.x - 20,
-player.y + 8,
+cx - 4,
+cy - 2,
+cx - 24,
+cy - 8 - flap,
+cx - 20,
+cy + 8,
 ]
 const rightWing = [
-player.x + 4,
-player.y - 2,
-player.x + 24,
-player.y - 8 - flap,
-player.x + 20,
-player.y + 8,
+cx + 4,
+cy - 2,
+cx + 24,
+cy - 8 - flap,
+cx + 20,
+cy + 8,
 ]
 g.poly(leftWing).fill({ color: 0x1a2030, alpha: blink})
 g.poly(leftWing).stroke(wingStroke)
 g.poly(rightWing).fill({ color: 0x1a2030, alpha: blink})
 g.poly(rightWing).stroke(wingStroke)
 // 尾羽 (三本足ならぬ三枚尾: 八咫烏らしさ)
-const tail = [player.x - 5, player.y + 8, player.x, player.y + 20, player.x + 5, player.y + 8]
+const tail = [cx - 5, cy + 8, cx, cy + 20, cx + 5, cy + 8]
 g.poly(tail).fill({ color: 0x1a2030, alpha: blink})
 g.poly(tail).stroke(wingStroke)
 // 体と頭
-g.circle(player.x, player.y, 10).fill({ color: 0x252c40, alpha: blink})
-g.circle(player.x, player.y - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
+g.circle(cx, cy, 10).fill({ color: 0x252c40, alpha: blink})
+g.circle(cx, cy - 8, 6.5).fill({ color: 0x2e3752, alpha: blink})
 // 嘴
-g.poly([player.x - 2.5, player.y - 11, player.x + 2.5, player.y - 11, player.x, player.y - 17]).fill(
+g.poly([cx - 2.5, cy - 11, cx + 2.5, cy - 11, cx, cy - 17]).fill(
 { color: 0xffc933, alpha: blink},
 )
 // 中心の白点と縁取り: 体の輪郭は明るいリムで強く縁取る (v8)
-g.circle(player.x, player.y, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
-g.circle(player.x, player.y - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
-g.circle(player.x, player.y + 1, 3).fill({ color: 0xffffff, alpha: blink})
+g.circle(cx, cy, 10).stroke({ width: 2.2, color: 0xdffcff, alpha: 0.95 * blink})
+g.circle(cx, cy - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * blink})
+g.circle(cx, cy + 1, 3).fill({ color: 0xffffff, alpha: blink})
 }
 
 /** 花火玉: 光晕 + 回転する星形の導火 + 芯 */
