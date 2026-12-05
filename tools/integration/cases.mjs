@@ -1,6 +1,8 @@
-// 統合テストケース INT-01〜INT-33 (Issue #22、INT-16〜19 は #28、
+// 統合テストケース INT-01〜INT-34 (Issue #22、INT-16〜19 は #28、
 // INT-20〜21 は #28 のレビュー指摘 N2: 被弾演出中のレイアウト切替配線、
-// INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線)
+// INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線、
+// INT-34 は #32 のレビュー指摘 M-1: シネマティック中の
+// セーフティネットによる凍結弾の除去防止)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -848,6 +850,41 @@ export async function runIntegrationCases({ driver, server, check }) {
       !snapshot.playerAlive &&
       portraitBulletIds.includes(snapshot.hitCinematicFrozenBulletId),
     `layout = ${snapshot.layoutId}, frozen = ${snapshot.hitCinematicFrozenBulletId} (bullets = ${JSON.stringify(portraitBulletIds)})`,
+  )
+
+  // INT-34 (#32 レビュー M-1): シネマティック中にセーフティネットの
+  // 詰み予測が成立しても、凍結弾は除去されない (ネット自体は止まらず、
+  // 非凍結の候補弾は通常通り不発になる)。plan なし経路の静止弾で被弾
+  // させて凍結弾を中央エリア (寄与 2.65) に置き、他の 8 エリアには
+  // 静止弾 2 発ずつ (寄与 5.3) を置くと、全エリアが詰み判定 (≥0.55) を
+  // 満たし、救済エリアは最も安全な中央が先頭になるため、凍結弾は
+  // planFizzle の除去候補に必ず含まれる配置になる
+  await startHitGame()
+  const m1FrozenId = await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  await driver.step(25)
+  await driver.step(1, 700)
+  snapshot = await driver.snapshot()
+  const m1FrozenConfirmed = snapshot.hitCinematicFrozenBulletId === m1FrozenId
+  const m1OtherIds = new Map()
+  for (const area of EIGHT_AREAS) {
+    const center = areaCenter(area)
+    const pair = []
+    pair.push(await driver.injectBulletDirect({ x: center.x, y: center.y, ...STATIC }))
+    pair.push(await driver.injectBulletDirect({ x: center.x, y: center.y, ...STATIC }))
+    m1OtherIds.set(area, pair)
+  }
+  await driver.step(2)
+  snapshot = await driver.snapshot()
+  const m1Area0Ids = m1OtherIds.get(0) ?? []
+  check(
+    'INT-34 凍結弾の不発除外: シネマティック中の詰み予測で凍結弾が候補に含まれても除去されず、非凍結の候補弾は不発になる',
+    m1FrozenConfirmed &&
+      snapshot.enemyBulletIds.includes(m1FrozenId) &&
+      !snapshot.fizzleSeeds.includes(m1FrozenId) &&
+      m1Area0Ids.length === 2 &&
+      m1Area0Ids.every(id => !snapshot.enemyBulletIds.includes(id)) &&
+      m1Area0Ids.some(id => snapshot.fizzleSeeds.includes(id)),
+    `frozen = ${snapshot.hitCinematicFrozenBulletId} (expected ${m1FrozenId}), bullets = ${JSON.stringify(snapshot.enemyBulletIds)}, seeds = ${JSON.stringify(snapshot.fizzleSeeds)}, area0 = ${JSON.stringify(m1Area0Ids)}`,
   )
 
   // INT-30 (I-17): 通常プレイ (ドット化経由) でも弾の軌道・危険度は不変。

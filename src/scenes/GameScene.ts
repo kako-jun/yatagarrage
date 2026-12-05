@@ -907,8 +907,14 @@ this.layout,
 private applyFizzle(ids: Set<number> | null): void {
 if (!this.state || ids === null || ids.size === 0) return
 const state = this.state
+const frozenBulletId = this.hitCinematic?.frozenBulletId ?? null
 state.enemyBullets = state.enemyBullets.filter(bullet => {
 if (!ids.has(bullet.id)) return true
+// 凍結弾 (#32 レビュー M-1): シネマティック中もセーフティネットは
+// 止めないが、凍結弾だけは除去対象から外す。planFizzle の先読みは
+// 凍結をモデル化していないため候補に含まれうるが、ここで弾くので
+// 「凍結弾は完全凍結」の保証は保たれる
+if (isFrozenBullet(bullet.id, frozenBulletId)) return true
 this.trailLayer.remove(bullet.id)
 // 不発フィードバック: 実際に除去された弾にだけ、その位置・色で
 // 小さく短いパフを出す (描画専用。スポーン拒否の候補弾はここを通らない)
