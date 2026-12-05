@@ -30,6 +30,16 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
 4. `startGame()` でゲームを開始し、`pauseTicker()` で実 ticker を止め、
    以後は `stepFrames()` で固定 deltaMs のフレームを決定的に進める
 
+## ケース構成
+
+- `run.mjs`: ランナー本体。基盤の疎通確認 (スモーク 14 項目) の後に
+  INT ケースを呼ぶ。スモークは回帰として保持し、改変しない
+- `cases.mjs`: INT-01〜INT-15 のケース本実装。セーフティネットの順序・
+  不発発動・トレイル除去・長期/短期ネットの射程・スポーン時ガード・
+  spawnEnemy の引き直し (rng 消費数の逆算) を、ページ再読込で隔離した
+  セッション単位で検証する。ケース内のコメントに幾何の前提
+  (危険度寄与と先読みシミュレーション内の重力ドリフト) を残してある
+
 ## ケースの書き方 (GameDriver)
 
 `harness.mjs` の `GameDriver` がケース実装者の窓口。生 CDP は触らない。

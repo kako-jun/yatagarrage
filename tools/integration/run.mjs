@@ -4,14 +4,16 @@
 //   1. 本番ビルド (npm run build) — --skip-build で省略 (dist が前提)
 //   2. dist/ を静的配信し、headless Chrome で実ゲームを起動
 //   3. テストフック経由の疎通確認 (スモーク) を実行し、結果で終了コードを返す
+//   4. 続けて INT ケース (cases.mjs の INT-01〜INT-15) を実行する
 //
-// この段階 (基盤整備) では INT 観点のケース本実装は含まない。ケースは
-// 後段でこのファイル (またはケース用ファイル) に GameDriver を使って足す。
+// スモークは基盤の疎通確認として回帰保持し、INT ケースは別ファイル
+// (cases.mjs) に分けてこのランナーから呼ぶ。
 // 基盤 API の使い方は tools/integration/README.md を参照。
 
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runIntegrationCases } from './cases.mjs'
 import { GameDriver, launchChrome, startStaticServer } from './harness.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -84,7 +86,7 @@ async function main() {
 
     // 5. 一気通貫: 全エリアに静止弾を直接置いて「詰み寸前」を作ると、
     //    セーフティネットが不発を発動し、不発弾はトレイルごと消える
-    //    (ケース化は後段。ここでは配線が生きていることの確認まで)
+    //    (観点別のケースは cases.mjs の INT 群。ここでは配線の疎通まで)
     await driver.setInvincible(true)
     const injectedIds = []
     for (let area = 0; area < 9; area++) {
@@ -122,6 +124,11 @@ async function main() {
       spawnResult.spawned === true && spawnResult.rngCallsUsed === 4,
       JSON.stringify(spawnResult),
     )
+
+    // 7. INT ケース本実装 (INT-01〜INT-15)。スモークとは別ファイルに分け、
+    //    結果は同じ results へ合算して終了コードに反映する
+    console.log('== INT cases ==')
+    await runIntegrationCases({ driver, server, check })
   } finally {
     await chrome.close()
     await server.close()
