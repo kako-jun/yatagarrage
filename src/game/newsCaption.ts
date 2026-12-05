@@ -3,9 +3,11 @@
  *
  * 帯は「テキスト幅 + 左右余白」の黒帯で、中心は UI の中心 (uiCenterX) に
  * 合わせ、プレイエリア下端のすぐ上に置く。中心はレイアウト (#28) で
- * 変わりうるため、帯の矩形は表示のたびにこの関数で引き直す (中心が
- * 変わったときに帯だけ旧中心に残らないよう、GameScene.setLayout からも
- * 同じ関数で引き直す)。
+ * 変わりうるため、帯の矩形は表示のたびにこの関数で引き直す。
+ * レイアウト切替時は GameScene.setLayout が buildUI で帯ごと UI を
+ * 再構築し、captionShown / captionVisible をリセットするため、次の
+ * 表示で新しい中心 (uiCenterX) から captionBandRect で引き直される
+ * (setLayout が captionBandRect を直接呼ぶわけではない)。
  */
 
 /** 字幕帯の高さ (px) */
