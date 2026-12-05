@@ -21,6 +21,30 @@ Node.js 22 以降推奨 (CI と揃える)。
 | `npm run format` | Prettier フォーマット |
 | `npm run format:check` | Prettier チェックのみ |
 | `npm run test` | Vitest（ユニットテスト 306 件） |
+| `npm run test:integration` | 統合テスト（実ブラウザ + テストフック、詳細は下記） |
+
+## 統合テスト (実ブラウザ)
+
+GameScene の配線 (セーフティネットの呼び出し順序、不発時のトレイル除去、
+敵スポーンの再抽選など) は、GameScene が実 Canvas を要するため Vitest
+(happy-dom) では検証できない。代わりに本番ビルドを headless Chrome で
+実際に動かし、`?integration-test=1` のときだけ生えるテストフック
+(`window.__yatagarrageTest`) 経由で内部状態を観測・駆動する (Issue #22)。
+
+```bash
+npm run test:integration   # ビルド → dist 配信 → Chrome 駆動 → 判定を一括実行
+```
+
+- 前提: chrome-headless-shell のバイナリ。パスは環境変数 `CHROME_PATH` →
+  既知パスの順で解決し、見つからなければその旨を出して失敗する
+- 依存追加なし (素の Node + CDP)。vite dev サーバーは使わず、`dist/` を
+  ハーネス内の軽量静的サーバーで配信する
+- 検査は全 31 項目: 基盤の疎通確認 (スモーク 16 項目) + セーフティネットの
+  順序・不発発動・トレイル除去・長期/短期ネットの射程・スポーン時ガード・
+  `spawnEnemy` の引き直しを検証する INT-01〜INT-15 (`tools/integration/cases.mjs`)
+- 所要時間の目安: ビルド込みで約 1〜2 分。
+  `node tools/integration/run.mjs --skip-build` でビルドを省略すると数十秒
+- ハーネスの基盤 API とケースの書き方は `tools/integration/README.md` を参照
 
 ## 完了判定
 

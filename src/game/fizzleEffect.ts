@@ -52,6 +52,11 @@ export class FizzleEffectLayer {
     this.graphics.clear()
   }
 
+  /** 登録中の不発フィードバックの seed (= 不発になった弾の id) 一覧 (統合テストの観測用) */
+  activeSeeds(): number[] {
+    return this.effects.map(e => e.seed)
+  }
+
   update(nowMs: number): void {
     this.graphics.clear()
     this.effects = this.effects.filter(e => nowMs - e.startedAtMs < FIZZLE_LIFETIME_MS)
