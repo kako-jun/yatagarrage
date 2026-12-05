@@ -43,11 +43,16 @@ async function main() {
     if (build.status !== 0) throw new Error(`build failed (exit ${build.status})`)
   }
 
-  const server = await startStaticServer(join(repoRoot, 'dist'))
-  console.log(`== serving dist at ${server.baseUrl} ==`)
-  const chrome = await launchChrome()
-  console.log(`== chrome launched (pid ${chrome.pid}) ==`)
+  // サーバー生成・Chrome 起動も try の内側に置く: どの失敗経路でも
+  // finally で server.close() と Chrome 終了が必ず走り、listen 中の
+  // サーバーがイベントループを保持してプロセスがハングしないようにする
+  let server = null
+  let chrome = null
   try {
+    server = await startStaticServer(join(repoRoot, 'dist'))
+    console.log(`== serving dist at ${server.baseUrl} ==`)
+    chrome = await launchChrome()
+    console.log(`== chrome launched (pid ${chrome.pid}) ==`)
     const driver = new GameDriver(chrome.page)
 
     // 1. クエリパラメータ無しではフックが生えない (通常プレイへの非干渉)
@@ -130,8 +135,12 @@ async function main() {
     console.log('== INT cases ==')
     await runIntegrationCases({ driver, server, check })
   } finally {
-    await chrome.close()
-    await server.close()
+    // Chrome の終了で例外が出てもサーバーの close は必ず実行する
+    try {
+      await chrome?.close()
+    } finally {
+      await server?.close()
+    }
   }
 
   const failed = results.filter(r => !r.ok)
