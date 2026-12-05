@@ -1,4 +1,4 @@
-// 統合テストケース INT-01〜INT-15 (Issue #22)
+// 統合テストケース INT-01〜INT-18 (Issue #22、INT-16〜18 は #28)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -311,5 +311,86 @@ export async function runIntegrationCases({ driver, server, check }) {
     'INT-11 spawnEnemy 全滅で見送り: スポーンせず rng 消費は 9 (vy + 候補x×8)、敵数は不変',
     spawn11.spawned === false && spawn11.rngCallsUsed === 9 && after11 === after10,
     JSON.stringify(spawn11),
+  )
+
+  // ============================================================ セッション E
+  // INT-16〜18 (#28 の TC-L-33 / TC-L-34 / TC-L-32): レイアウト切替の配線。
+  // 切替はフックの setLayoutById (main.ts の applyLayout と同じ順序:
+  // setActiveLayout → GameScene.setLayout) で駆動する
+  const approx = (a, b) => Math.abs(a - b) < 1e-9
+
+  // INT-16 (TC-L-33): state が無い (タイトル画面) 状態での setLayout は
+  // 例外なく、UI/背景/重力だけが切り替わる
+  await driver.open(server.baseUrl)
+  const setResult = await driver.page.evaluate(
+    `(() => { try { window.__yatagarrageTest.setLayoutById('portrait'); return 'ok' } catch (e) { return 'error: ' + e.message } })()`,
+  )
+  snapshot = await driver.snapshot()
+  check(
+    'INT-16 state無し setLayout: 例外なく縦向きへ切り替わり、state は無いまま',
+    setResult === 'ok' && snapshot.hasState === false && snapshot.layoutId === 'portrait',
+    `result = ${setResult}, layoutId = ${snapshot.layoutId}`,
+  )
+
+  // INT-17 (TC-L-34 / 状態保持): 同一 id の setLayout は冪等で、切替では
+  // プレイヤーが同エリア・同相対位置へ remap され、往復で一致する
+  await freshGame()
+  snapshot = await driver.snapshot()
+  const startPos = { x: snapshot.playerX, y: snapshot.playerY }
+  await driver.setLayout('landscape')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-17a 同一 id setLayout の冪等性: 横向き→横向きでプレイヤー座標は不変',
+    snapshot.layoutId === 'landscape' &&
+      approx(snapshot.playerX, startPos.x) &&
+      approx(snapshot.playerY, startPos.y),
+    `player = (${snapshot.playerX}, ${snapshot.playerY})`,
+  )
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  const portraitPos = { x: snapshot.playerX, y: snapshot.playerY }
+  check(
+    'INT-17b 切替で状態保持: 中央エリア中心 (430,280) は縦向きの中央 (242,373.5) へ remap され selectedArea/score は不変',
+    snapshot.layoutId === 'portrait' &&
+      approx(snapshot.playerX, 242) &&
+      approx(snapshot.playerY, 373.5) &&
+      snapshot.selectedArea === 4 &&
+      snapshot.score === 0,
+    `player = (${snapshot.playerX}, ${snapshot.playerY}), selectedArea = ${snapshot.selectedArea}`,
+  )
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-17c 同一 id setLayout の冪等性: 縦向き→縦向きでも座標は不変',
+    approx(snapshot.playerX, portraitPos.x) && approx(snapshot.playerY, portraitPos.y),
+    `player = (${snapshot.playerX}, ${snapshot.playerY})`,
+  )
+  await driver.setLayout('landscape')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-17d 往復一致: 縦向き→横向きでプレイヤー座標が往復前の値に戻る (誤差 1e-9 以内)',
+    snapshot.layoutId === 'landscape' &&
+      approx(snapshot.playerX, startPos.x) &&
+      approx(snapshot.playerY, startPos.y) &&
+      snapshot.selectedArea === 4,
+    `player = (${snapshot.playerX}, ${snapshot.playerY})`,
+  )
+
+  // INT-18 (TC-L-32): 移動中の切替では経路が新幾何で再計画され、
+  // 目的地は selectedArea のエリア中心 (新レイアウト) と一致する
+  await driver.selectArea(0)
+  snapshot = await driver.snapshot()
+  const movingBefore = snapshot.pathLength > 0 && snapshot.selectedArea === 0
+  await driver.setLayout('portrait')
+  snapshot = await driver.snapshot()
+  check(
+    'INT-18 移動中切替の経路再計画: 目的地が縦向きエリア 0 の中心 (103.33, 124.5) へ組み直される',
+    movingBefore &&
+      snapshot.selectedArea === 0 &&
+      snapshot.pathLength > 0 &&
+      snapshot.pathDestination !== null &&
+      approx(snapshot.pathDestination.x, 34 + (416 / 3) / 2) &&
+      approx(snapshot.pathDestination.y, 747 / 6),
+    `destination = ${JSON.stringify(snapshot.pathDestination)}, pathLength = ${snapshot.pathLength}`,
   )
 }

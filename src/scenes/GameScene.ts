@@ -521,6 +521,15 @@ dangerScores: state ? [...state.dangerScores] : [],
 trailIds: this.trailLayer.ids(),
 fizzleSeeds: this.fizzleLayer.activeSeeds(),
 steppedFrames,
+layoutId: this.layout.id,
+playerX: state ? state.player.x : null,
+playerY: state ? state.player.y : null,
+pathLength: state ? state.path.length : 0,
+pathDestination:
+state && state.path.length > 0
+? { x: state.path[state.path.length - 1].x, y: state.path[state.path.length - 1].y }
+: null,
+score: state?.score ?? 0,
 }
 },
 stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {
@@ -572,6 +581,9 @@ return value
 }
 },
 rngCallCount: () => rngCalls,
+selectAreaByIndex: index => {
+this.selectArea(index)
+},
 }
 }
 

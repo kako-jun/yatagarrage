@@ -43,6 +43,16 @@ export type IntegrationSnapshot = {
   fizzleSeeds: number[]
   /** stepFrames で手動駆動した累計フレーム数 */
   steppedFrames: number
+  /** GameScene が現在使っているレイアウト id ('landscape' / 'portrait') (#28) */
+  layoutId: string
+  /** プレイヤーの論理座標 (state が無い場合は null) (#28) */
+  playerX: number | null
+  playerY: number | null
+  /** 選択エリアへの移動経路のウェイポイント数 (0 = 静止中) (#28) */
+  pathLength: number
+  /** 経路の最終ウェイポイント = 目的地 (経路が空なら null) (#28) */
+  pathDestination: { x: number; y: number } | null
+  score: number
 }
 
 /** GameScene 側のフック (シーン内部の観測とシナリオ駆動) */
@@ -83,6 +93,12 @@ export type GameSceneTestHook = {
   setRngSequence: (values: readonly number[]) => void
   /** フック生成以降の rng 消費累計 (setRngSequence 前の本物 rng も数える) */
   rngCallCount: () => number
+  /**
+   * 本物の selectArea を呼ぶ (エリア選択 → 経路計画まで本物を通す)。
+   * レイアウト切替中に移動中だった場合の経路再計画 (TC-L-32) の
+   * シナリオ構築用 (#28)
+   */
+  selectAreaByIndex: (index: number) => void
 }
 
 /** window に生える統合テスト用フック全体 (main.ts が組み立てる) */
@@ -94,6 +110,12 @@ export type IntegrationTestHook = GameSceneTestHook & {
   /** 実 ticker を止める。以後の進行は stepFrames で決定的に進める */
   pauseTicker: () => void
   resumeTicker: () => void
+  /**
+   * レイアウト切替を駆動する (#28 の TC-L-32〜34 用)。
+   * main.ts 側で組み立てる: アクティブレイアウトの差し替え +
+   * GameScene.setLayout を本物の経路で呼ぶ
+   */
+  setLayoutById: (id: 'landscape' | 'portrait') => void
 }
 
 declare global {

@@ -12,6 +12,7 @@ import {
   fitInsideDisplaySize,
   LANDSCAPE_LAYOUT,
   layoutForAspect,
+  PORTRAIT_LAYOUT,
   setActiveLayout,
   type Layout,
 } from './game/layout'
@@ -143,6 +144,14 @@ async function bootstrap(): Promise<void> {
       },
       pauseTicker: () => app.ticker.stop(),
       resumeTicker: () => app.ticker.start(),
+      // レイアウト切替の駆動 (#28 の TC-L-32〜34 用): 本番の applyLayout と
+      // 同じ順序 (setActiveLayout → GameScene.setLayout) で切り替える。
+      // 描画リサイズは伴わない (観測対象はゲーム状態と幾何のみ)
+      setLayoutById: id => {
+        const layout = id === 'portrait' ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT
+        setActiveLayout(layout)
+        gameScene.setLayout(layout)
+      },
     }
     window.__yatagarrageTest = hook
   }

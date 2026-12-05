@@ -288,9 +288,16 @@ describe('hitCinematicZoom / hitCinematicCamera (被弾シネマティック: #2
   })
 })
 
-describe('hitCinematicCamera (可視窓基準の一般化: #25 縦向きシネマティック)', () => {
-  // 縦向き 360x640・カメラ中心 260 の窓 (viewportCamera の裏取りと同一):
-  // 左端 91.25、幅 337.5、高さ 600 (縦はクロップなし)
+describe('hitCinematicCamera (一般の窓に対する純粋関数の性質: 現行の呼び出し経路は窓 = レイアウト全体)', () => {
+  // hitCinematicCamera は任意の可視窓 (viewCenter / viewSize) に対する
+  // 純粋関数として検証する。現行の呼び出し経路 (GameScene) は
+  // 窓 = アクティブなレイアウト全体 (layoutViewWindow) を渡すため、
+  // ここで使うオフセットした小さい窓は実プレイには現れない。
+  // なお、この describe 内の 800 / 600 という数値は worldSize 引数の
+  // 省略時既定 (横向きビュー寸法) への依存であり、呼び出し側が
+  // worldSize を明示する縦向きケースは hitCinematicPortrait.test.ts が担う。
+  //
+  // オフセット窓: 中心 260、左端 91.25、幅 337.5、高さ 600 (縦は全域)
   const WIN_CENTER = { x: 260, y: 300 }
   const WIN_SIZE = { x: 337.5, y: 600 }
   const WIN_LEFT = WIN_CENTER.x - WIN_SIZE.x / 2 // 91.25
@@ -420,7 +427,7 @@ describe('hitCinematicCamera (可視窓基準の一般化: #25 縦向きシネ�
     }
   })
 
-  it('zoom = 1 では position のクランプ基準が窓左端になる (縦向き窓・端 focus)', () => {
+  it('zoom = 1 では position のクランプ基準が窓左端になる (オフセット窓・端 focus)', () => {
     // focus が窓より左 → position は窓左端そのもの (画面全体基準なら 0 になる)
     const left = hitCinematicCamera({ x: 0, y: 300 }, 0, WIN_CENTER, WIN_SIZE)
     expect(left.zoom).toBe(1)
