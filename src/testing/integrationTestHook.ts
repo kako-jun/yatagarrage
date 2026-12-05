@@ -112,8 +112,10 @@ export type IntegrationTestHook = GameSceneTestHook & {
   resumeTicker: () => void
   /**
    * レイアウト切替を駆動する (#28 の TC-L-32〜34 用)。
-   * main.ts 側で組み立てる: アクティブレイアウトの差し替え +
-   * GameScene.setLayout を本物の経路で呼ぶ
+   * main.ts 側で組み立てる: 本番の applyLayout と同じ順序で
+   * アクティブレイアウトの差し替え + 各シーンの setLayout を呼ぶが、
+   * applied 状態 (appliedLayout / appliedAvailW/H) は更新しないため
+   * 本番と完全には等価ではない (ticker 再開で refreshLayout が戻す)
    */
   setLayoutById: (id: 'landscape' | 'portrait') => void
 }

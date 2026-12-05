@@ -315,8 +315,9 @@ export async function runIntegrationCases({ driver, server, check }) {
 
   // ============================================================ セッション E
   // INT-16〜18 (#28 の TC-L-33 / TC-L-34 / TC-L-32): レイアウト切替の配線。
-  // 切替はフックの setLayoutById (main.ts の applyLayout と同じ順序:
-  // setActiveLayout → GameScene.setLayout) で駆動する
+  // 切替はフックの setLayoutById (main.ts の applyLayout と同じ順序で
+  // setLayout を呼ぶが applied 状態は更新しないため ticker 再開で戻る)
+  // で駆動する
   const approx = (a, b) => Math.abs(a - b) < 1e-9
 
   // INT-16 (TC-L-33): state が無い (タイトル画面) 状態での setLayout は

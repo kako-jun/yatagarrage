@@ -154,8 +154,11 @@ async function bootstrap(): Promise<void> {
       pauseTicker: () => app.ticker.stop(),
       resumeTicker: () => app.ticker.start(),
       // レイアウト切替の駆動 (#28 の TC-L-32〜34 用): 本番の applyLayout と
-      // 同じ順序 (setActiveLayout → 各シーンの setLayout) で切り替える。
-      // 描画リサイズは伴わない (観測対象はゲーム状態と幾何のみ)
+      // 同じ順序 (setActiveLayout → 各シーンの setLayout) で setLayout を
+      // 呼ぶ。ただし本番と完全には等価ではない: appliedLayout /
+      // appliedAvailW/H は更新しないため、フック後に ticker を再開すると
+      // refreshLayout が本番の望ましいレイアウトへ戻す。描画リサイズも
+      // 伴わない (観測対象はゲーム状態と幾何のみ)
       setLayoutById: id => {
         const layout = id === 'portrait' ? PORTRAIT_LAYOUT : LANDSCAPE_LAYOUT
         setActiveLayout(layout)
