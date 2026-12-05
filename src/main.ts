@@ -93,7 +93,7 @@ async function bootstrap(): Promise<void> {
   // 統合テスト用フック (Issue #22): ?integration-test=1 のときだけ
   // window に生やす。通常プレイ・通常ビルドの挙動には一切影響しない。
   // ハーネスは tools/integration/ (本番ビルド + headless Chrome + CDP)
-  if (new URLSearchParams(window.location.search).has('integration-test')) {
+  if (new URLSearchParams(window.location.search).get('integration-test') === '1') {
     const hook: IntegrationTestHook = {
       version: 1,
       ...gameScene.createTestHook(),
