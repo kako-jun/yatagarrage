@@ -42,6 +42,8 @@ advanceHitCinematic,
 cinematicGameDeltaMs,
 hitCinematicCamera,
 hitCinematicCanSkip,
+hitCinematicFrozenBulletId,
+isFrozenBullet,
 isPlayerFrozen,
 survivalScoreAccrues,
 HIT_CINEMATIC_DURATION_MS,
@@ -65,6 +67,7 @@ FIZZLE_HORIZON_MS,
 FIZZLE_SHORT_HORIZON_MS,
 SpawnGuard,
 } from '../game/spawnGuard'
+import { PixelFireworkLayer, type PixelRenderer } from '../game/PixelFireworkLayer'
 import { TrailLayer} from '../game/Trail'
 import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
@@ -201,9 +204,18 @@ private layout: Layout = getActiveLayout()
 private worldLayer = new Container()
 private playLayer = new Container()
 private gridGraphics = new Graphics()
-private trailLayer = new TrailLayer()
+/** プレイヤー (id 0) のトレイルは分離し、ドット化せず鮮明に保つ (#32) */
+private trailLayer = new TrailLayer(0)
 private fizzleLayer = new FizzleEffectLayer()
-private entityGraphics = new Graphics()
+/**
+ * 花火・弾のドット化レイヤー (#32)。トレイル (敵・敵弾)・花火 Graphics・
+ * fizzle を content に集め、低解像度 RT 経由で背景と同じ粒度に揃える
+ */
+private pixelLayer = new PixelFireworkLayer(getActiveLayout())
+/** 花火の殻と敵弾専用 Graphics (ドット化レイヤー内) */
+private fireworkGraphics = new Graphics()
+/** カラス専用 Graphics (ドット化対象外。鮮明なまま最前面に描く) */
+private crowGraphics = new Graphics()
 private uiLayer = new Container()
 private scoreText!: Text
 private areaText!: Text
@@ -225,8 +237,21 @@ private transitSampleAt = 0
 /** 被弾演出ダート (#25 ポイント6): 現在の計画と開始位置アンカー */
 private hitDartPlan: HitDartPlan | null = null
 private hitDartAnchor: Vec2 | null = null
-/** 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点 */
-private hitCinematic: { elapsedRealMs: number; focus: Vec2; skipRequested: boolean } | null = null
+/**
+ * 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点。
+ * #32 で凍結情報を追加: frozenBulletId は「当てた弾」(経路ごとの定義は
+ * hitPresentation.hitCinematicFrozenBulletId)、frozenPhaseMs は被弾
+ * フレームの state.elapsedMs で、カラスと凍結弾の描画位相をこの時刻で
+ * 固定する。どちらも座標スナップショットではない (id と時刻スカラー)
+ * ため、レイアウト切替 (#28) でも再配置は不要
+ */
+private hitCinematic: {
+elapsedRealMs: number
+focus: Vec2
+skipRequested: boolean
+frozenBulletId: number | null
+frozenPhaseMs: number
+} | null = null
 /** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
 private pendingLongMove: PendingLongMove | null = null
 private nextEntityId = 1
@@ -271,10 +296,18 @@ this.addChild(this.worldLayer)
 this.worldLayer.addChild(this.background.container)
 this.worldLayer.addChild(this.playLayer)
 this.playLayer.addChild(this.gridGraphics)
-this.playLayer.addChild(this.trailLayer.container)
+// ドット化レイヤー (#32): 中身 (敵・敵弾トレイル + 花火 + fizzle) は
+// pixelLayer.content へ集め、表示は低解像度 RT 経由の Sprite になる。
+// カラスとプレイヤーのトレイルは対象外としてレイヤーの上に鮮明に描く
+// (従来はカラスが弾の下だったが、「カラスを絶対に見失わない」設計
+// 優先で最前面に置く)
+this.pixelLayer.content.addChild(this.trailLayer.container)
+this.pixelLayer.content.addChild(this.fireworkGraphics)
+this.pixelLayer.content.addChild(this.fizzleLayer.container)
+this.playLayer.addChild(this.pixelLayer.container)
 this.playLayer.addChild(this.gravity.container)
-this.playLayer.addChild(this.entityGraphics)
-this.playLayer.addChild(this.fizzleLayer.container)
+this.playLayer.addChild(this.trailLayer.splitContainer)
+this.playLayer.addChild(this.crowGraphics)
 
 this.buildUI()
 this.addChild(this.uiLayer)
@@ -376,7 +409,8 @@ this.captionVisible = false
 this.input.resetState()
 this.trailLayer.clear()
 this.fizzleLayer.clear()
-this.entityGraphics.clear()
+this.fireworkGraphics.clear()
+this.crowGraphics.clear()
 this.updateUI()
 // 開始直後は「何が出現したか」をニュースとして短く出す
 this.setNews('八咫烏\n会場上空に出現', 3500)
@@ -476,6 +510,14 @@ this.hitCinematic = {
 elapsedRealMs: 0,
 focus: { x: state.player.x, y: state.player.y },
 skipRequested: false,
+// 凍結弾 (#32): plan の経路ごとの定義 + plan が null の経路の最寄り弾は
+// 純粋関数 hitCinematicFrozenBulletId が決める。凍結位相時刻は被弾
+// フレームの elapsedMs (時刻スカラー。座標は保持しない)
+frozenBulletId: hitCinematicFrozenBulletId(plan, state.enemyBullets, {
+x: state.player.x,
+y: state.player.y,
+}),
+frozenPhaseMs: state.elapsedMs,
 }
 }
 
@@ -530,6 +572,8 @@ this.input.setViewSize(layout.viewWidth, layout.viewHeight)
 this.uiCenterX = layout.playAreaCenterX
 this.uiVisibleRightX = layout.viewWidth
 this.background.setLayout(layout)
+// ドット化レイヤー (#32) も新しいビュー寸法で RT を作り直す (粒度は不変)
+this.pixelLayer.setLayout(layout)
 // 重力は中心と公転半径スケールを一緒に移す (#28 Q1): 縦向きでも
 // 全源がプレイエリア内に収まるよう半径を幅比率でスケールする
 this.gravity.setCenterAndOrbitScale(layout.viewCenter, gravityOrbitRadiusScale(layout))
@@ -577,6 +621,8 @@ this.hitDartPlan = anchors.dartPlan
 if (this.hitCinematic !== null && anchors.cinematicFocus !== null) {
 this.hitCinematic.focus = anchors.cinematicFocus
 }
+// 凍結情報 (#32) は再配置不要: frozenBulletId は id、frozenPhaseMs は
+// 時刻スカラーであり、座標スナップショットを持たないため
 // 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
 // 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
 // 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
@@ -634,6 +680,23 @@ score: state?.score ?? 0,
 hitCinematicFocus: this.hitCinematic ? { ...this.hitCinematic.focus } : null,
 hitDartAnchor: this.hitDartAnchor ? { ...this.hitDartAnchor } : null,
 hitDartTarget: this.hitDartPlan ? { ...this.hitDartPlan.target } : null,
+// #32: 凍結 pair (カラス + 当てた弾) の観測項目。凍結情報は
+// hitCinematic の id と時刻スカラーそのまま (座標は弾・プレイヤーの
+// 既存項目から取る)
+enemyBulletPositions: state
+? state.enemyBullets.map(b => ({ id: b.id, x: b.x, y: b.y }))
+: [],
+hitCinematicFrozenBulletId: this.hitCinematic?.frozenBulletId ?? null,
+hitCinematicFrozenPhaseMs: this.hitCinematic?.frozenPhaseMs ?? null,
+hitCinematicElapsedRealMs: this.hitCinematic?.elapsedRealMs ?? null,
+hitDartMode: this.hitDartPlan?.mode ?? null,
+trailPointCounts: (() => {
+const counts: Record<string, number> = {}
+for (const [id, count] of this.trailLayer.pointCounts()) {
+counts[String(id)] = count
+}
+return counts
+})(),
 }
 },
 stepFrames: (frames: number, deltaMs: number = 1000 / 60) => {
@@ -887,8 +950,14 @@ this.layout,
 private applyFizzle(ids: Set<number> | null): void {
 if (!this.state || ids === null || ids.size === 0) return
 const state = this.state
+const frozenBulletId = this.hitCinematic?.frozenBulletId ?? null
 state.enemyBullets = state.enemyBullets.filter(bullet => {
 if (!ids.has(bullet.id)) return true
+// 凍結弾 (#32 レビュー M-1): シネマティック中もセーフティネットは
+// 止めないが、凍結弾だけは除去対象から外す。planFizzle の先読みは
+// 凍結をモデル化していないため候補に含まれうるが、ここで弾くので
+// 「凍結弾は完全凍結」の保証は保たれる
+if (isFrozenBullet(bullet.id, frozenBulletId)) return true
 this.trailLayer.remove(bullet.id)
 // 不発フィードバック: 実際に除去された弾にだけ、その位置・色で
 // 小さく短いパフを出す (描画専用。スポーン拒否の候補弾はここを通らない)
@@ -1460,6 +1529,14 @@ if (!this.state) return
 const dt = deltaMs / 1000
 const state = this.state
 state.bullets = state.bullets.filter(bullet => {
+// 凍結弾 (#32): 現行では state.bullets に発射経路が無く凍結弾がここに
+// 存在することは無いが、敵弾側と同じ扱いに揃えておく
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+return true
+}
 bullet.x += bullet.vx * dt
 bullet.y += bullet.vy * dt
 const cullArea = this.layout.playArea
@@ -1641,6 +1718,14 @@ const homingTarget = { x: player.x, y: player.y}
 const convergePoint = { x: this.layout.viewCenter.x, y: this.layout.viewCenter.y }
 const twoStageTarget = { x: player.x, y: player.y, speed: TWO_STAGE_AIM_SPEED}
 state.enemyBullets = state.enemyBullets.filter(bullet => {
+// 凍結弾 (#32): シネマティック中は重力・振る舞い・位置積分・寿命/
+// カリングの全てをスキップして完全停止させる (除去もしない)
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+return true
+}
 this.gravity.applyTo(bullet, deltaMs)
 applyBulletBehaviors(bullet, {
 nowMs: state.elapsedMs,
@@ -1688,28 +1773,65 @@ if (!this.state) return
 const state = this.state
 const player = state.player
 
-if (player.alive || this.hitCinematic !== null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
+// カラスのトレイル (#32 レビュー N-1): シネマティック中は新規追加
+// しない (凍結弾側の「新規追加しない」と対称にする)。既存の点は
+// TrailLayer の通常の減衰で自然に消える。カラス自体の描画
+// (drawCrow) は従来通りシネマティック中も行う
+if (player.alive && this.hitCinematic === null) this.trailLayer.add(0, player.x, player.y, COLORS.player, 4)
 for (const enemy of state.enemies) {
 this.trailLayer.add(enemy.id, enemy.x, enemy.y, COLORS.enemy, 4)
 }
 for (const bullet of state.enemyBullets) {
+// 凍結弾 (#32): トレイルへ新規追加しない。既存の点は TrailLayer の
+// 通常の減衰で自然に消える (カリングで消すことはしない)
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+continue
+}
 this.trailLayer.add(bullet.id, bullet.x, bullet.y, bullet.color, bullet.size)
 }
 this.trailLayer.update()
 this.fizzleLayer.update(state.elapsedMs)
 
-const g = this.entityGraphics
-g.clear()
+// 凍結位相時刻 (#32): シネマティック中はカラスと凍結弾の描画位相
+// (揺れ・羽ばたき・脈動・瞬き・回転・子火花) を被弾フレームの時刻で
+// 固定し、描画が全フレーム完全同一になるようにする
+const phaseMs = this.hitCinematic?.frozenPhaseMs ?? state.elapsedMs
+
+// カラスはドット化対象外の専用 Graphics へ鮮明に描く (#32)
+const crowG = this.crowGraphics
+crowG.clear()
 if (player.alive || this.hitCinematic !== null) {
-this.drawCrow(g, state.elapsedMs)
+this.drawCrow(crowG, phaseMs)
 }
+// 花火の殻・敵弾はドット化レイヤー内の Graphics へ描く (#32)
+const g = this.fireworkGraphics
+g.clear()
 for (const enemy of state.enemies) {
 this.drawFireworkShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
 // v9: 弾は「花火の火花」として描く (濃いコア = 判定相当の見せ方、周りは装飾)
-drawFireworkBullet(g, bullet, state.elapsedMs)
+const bulletPhaseMs =
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+? phaseMs
+: state.elapsedMs
+drawFireworkBullet(g, bullet, bulletPhaseMs)
 }
+// ドット化レイヤーを低解像度 RT へ描き直す (#32)。renderer 未接続時は
+// content が直接表示されているため何もしない
+this.pixelLayer.update()
+}
+
+/**
+ * ドット化レイヤー (#32) へ renderer を接続する。main.ts が
+ * Application 生成後に 1 回だけ呼ぶ
+ */
+attachRenderer(renderer: PixelRenderer): void {
+this.pixelLayer.attachRenderer(renderer)
 }
 
 /**
@@ -1725,9 +1847,11 @@ drawFireworkBullet(g, bullet, state.elapsedMs)
 private drawCrow(g: Graphics, elapsedMs: number): void {
 if (!this.state) return
 const player = this.state.player
+// 点滅も含め時間依存要素は全て引数の elapsedMs で決める (#32: シネマ
+// ティック中は凍結位相時刻が渡され、描画が完全に固定される)
 const blink =
-this.state.elapsedMs < this.state.invincibleUntilMs
-? 0.55 + 0.45 * Math.sin(this.state.elapsedMs * 0.02)
+elapsedMs < this.state.invincibleUntilMs
+? 0.55 + 0.45 * Math.sin(elapsedMs * 0.02)
 : 1
 const flap = Math.sin(elapsedMs * 0.018) * 5
 const haloPulse = 1 + 0.07 * Math.sin(elapsedMs * 0.004)

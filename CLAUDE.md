@@ -17,7 +17,7 @@ PixiJS 8 + Vite + TypeScript で作るブラウザゲーム。
 - **Vite 6** — 開発サーバ + 本番ビルド
 - **TypeScript 5** — strict
 - **ESLint 9 / Prettier 3** — 品質管理
-- **Vitest 2** — 521 件のユニットテスト (24 ファイル: `patterns/`, `GravityField`, `Input`, `GameState`, `GameScene`, `areas`, `areaControl`, `danger`, `spawnGuard`, `bulletBehaviors`, `bulletVisual`, `fizzleEffect`, `collision`, `inkMeasure`, `layout`, `layoutPortrait`, `spawnGuardPortrait`, `hitCinematicPortrait`, `gravityPortrait`, `lib/visit-counter`)
+- **Vitest 2** — 551 件のユニットテスト (26 ファイル: `patterns/`, `GravityField`, `Input`, `GameState`, `GameScene`, `areas`, `areaControl`, `danger`, `spawnGuard`, `bulletBehaviors`, `bulletVisual`, `fizzleEffect`, `collision`, `inkMeasure`, `layout`, `layoutPortrait`, `spawnGuardPortrait`, `hitPresentation`, `hitCinematicPortrait`, `gravityPortrait`, `PixelFireworkLayer`, `Trail`, `lib/visit-counter`)
 
 ## ディレクトリ構成
 

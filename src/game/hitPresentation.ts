@@ -319,6 +319,55 @@ export function cinematicGameDeltaMs(realDeltaMs: number, cinematicActive: boole
   return cinematicActive ? realDeltaMs * HIT_CINEMATIC_SLOWMO_FACTOR : realDeltaMs
 }
 
+// ------------------------------------------------------------------
+// 被弾シネマティックの完全凍結 (#32): カラスと「当てた弾」だけは
+// スローモーションでもなく完全停止させる (kako 指示)。他の弾・敵・
+// 背景は従来通りスローモーションで動き続ける。
+// ------------------------------------------------------------------
+
+/**
+ * 弾がシネマティックの凍結対象か (純粋関数)。isPlayerFrozen と同じ流儀で、
+ * 凍結弾 id (frozenBulletId) が非 null で id が一致する弾だけが凍結する。
+ * 凍結弾は更新ループで重力・振る舞い・位置積分・寿命/カリング・トレイル
+ * 追加の全てをスキップし、描画も凍結位相時刻で固定される。
+ */
+export function isFrozenBullet(bulletId: number, frozenBulletId: number | null): boolean {
+  return frozenBulletId !== null && bulletId === frozenBulletId
+}
+
+/**
+ * シネマティック開始時に凍結する弾の id を決める純粋関数 (#32)。
+ *
+ * - plan がある場合: plan.bulletId をそのまま使う。intercept は接触した
+ *   弾そのもの、clamped はパフが参照する最寄り弾、burst は bulletId が
+ *   null (画面上に弾が無い) なので凍結弾なしになる
+ * - plan が null の場合 (ダート計画が立たないまま被弾が確定した経路:
+ *   締切を跨いだフレームで落ち着いた場合などに実在する): 被弾時点の
+ *   カラスの現在位置への最寄りの敵弾を凍結弾とする。敵弾が 1 発も
+ *   無ければ null (カラスのみ凍結)
+ *
+ * 対象リストは GameScene の被弾経路が使う state.enemyBullets のみ
+ * (planHitDart も同じリストから計画する)。state.bullets (自機弾) は
+ * 現行では発射経路が無く描画もされないため、ここでは扱わない。
+ */
+export function hitCinematicFrozenBulletId(
+  plan: HitDartPlan | null,
+  bullets: HitDartBullet[],
+  crow: Vec2,
+): number | null {
+  if (plan !== null) return plan.bulletId
+  let bestId: number | null = null
+  let bestDist = Number.POSITIVE_INFINITY
+  for (const bullet of bullets) {
+    const dist = Math.hypot(bullet.x - crow.x, bullet.y - crow.y)
+    if (dist < bestDist) {
+      bestDist = dist
+      bestId = bullet.id
+    }
+  }
+  return bestId
+}
+
 export type HitCinematicAdvance = {
   /** 進行後の実時間経過 (ms) */
   elapsedRealMs: number

@@ -35,7 +35,8 @@ import hazeUrl from '../assets/haze.jpg'
  * 180×320 になる (ドット 1 個の論理サイズ 2.5px は横向きと同一)。
  */
 
-const MOSAIC_K = 0.4 // 論理 px → モザイク px の換算。ドットは 1/0.4 = 2.5px 四方
+/** 論理 px → モザイク px の換算。ドットは 1/0.4 = 2.5px 四方。花火・弾のドット化 (#32、PixelFireworkLayer) と粒度を共有するため export する */
+export const MOSAIC_K = 0.4
 /** プレートの表示サイズ (論理 px)。画面対角 1000px に対して 1.6 倍 */
 const PLATE_DISPLAY = 1600
 /** 回転周期: 360° を 240 秒で 1 周 (穏やかさ優先) */

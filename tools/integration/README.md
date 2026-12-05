@@ -34,11 +34,12 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
 
 - `run.mjs`: ランナー本体。基盤の疎通確認 (スモーク 16 項目) の後に
   INT ケースを呼ぶ。スモークは回帰として保持し、改変しない
-- `cases.mjs`: INT-01〜INT-21 + INT-N / INT-D / INT-S / INT-L のケース
+- `cases.mjs`: INT-01〜INT-35 + INT-N / INT-D / INT-S / INT-L のケース
   本実装。セーフティネットの順序・不発発動・トレイル除去・長期/短期
   ネットの射程・スポーン時ガード・spawnEnemy の引き直し (rng 消費数の
   逆算) と、レイアウト切替 (#28) の状態保持・経路再計画・被弾演出進行中
-  の切替と、開幕タイムラインのランダム化 (#33) の境界 (開始前に
+  の切替と、被弾シネマティックの完全凍結 pair と凍結弾決定 (#32) と、
+  開幕タイムラインのランダム化 (#33) の境界 (開始前に
   setRngSequence する必須順序と 1ms 刻みの遷移フレーム観測) を、
   ページ再読込で隔離したセッション単位で検証する。ケース内のコメントに
   幾何の前提 (危険度寄与と先読みシミュレーション内の重力ドリフト) を
@@ -67,6 +68,9 @@ await driver.stepUntil(snap => snap.enemyBulletIds.length === 0, { description: 
 | `trailIds` | 最後に add されてから remove/clear されていないエンティティ id 一覧 (点が全て減衰しきった後もキーは残る。自機は 0) |
 | `fizzleSeeds` | 不発フィードバック表示中の弾 id 一覧 = 直近で不発になった弾 |
 | `enemyCount` / `playerAlive` / `gameOver` / `selectedArea` | 敵数・生死・状態 |
+| `enemyBulletPositions` | 敵弾の id と論理座標の一覧 (#32) |
+| `hitCinematicFrozenBulletId` / `hitCinematicFrozenPhaseMs` / `hitCinematicElapsedRealMs` | シネマティックの凍結弾 id・凍結位相時刻・実時間経過 (#32) |
+| `hitDartMode` / `trailPointCounts` | ダート計画の mode / エンティティごとのトレイル点数 (#32) |
 
 シナリオ駆動:
 

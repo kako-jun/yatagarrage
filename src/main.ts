@@ -90,6 +90,8 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(sceneManager.world)
 
   const gameScene = new GameScene()
+  // 花火・弾のドット化 (#32): 低解像度 RenderTexture への描画に使う
+  gameScene.attachRenderer(app.renderer)
   gameSceneRef = gameScene
   const debugScene = new DebugScene()
 
