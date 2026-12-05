@@ -42,6 +42,8 @@ advanceHitCinematic,
 cinematicGameDeltaMs,
 hitCinematicCamera,
 hitCinematicCanSkip,
+hitCinematicFrozenBulletId,
+isFrozenBullet,
 isPlayerFrozen,
 survivalScoreAccrues,
 HIT_CINEMATIC_DURATION_MS,
@@ -197,8 +199,21 @@ private transitSampleAt = 0
 /** 被弾演出ダート (#25 ポイント6): 現在の計画と開始位置アンカー */
 private hitDartPlan: HitDartPlan | null = null
 private hitDartAnchor: Vec2 | null = null
-/** 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点 */
-private hitCinematic: { elapsedRealMs: number; focus: Vec2; skipRequested: boolean } | null = null
+/**
+ * 被弾シネマティック (#25 ポイント6拡張): 開始後の実時間経過と接触点。
+ * #32 で凍結情報を追加: frozenBulletId は「当てた弾」(経路ごとの定義は
+ * hitPresentation.hitCinematicFrozenBulletId)、frozenPhaseMs は被弾
+ * フレームの state.elapsedMs で、カラスと凍結弾の描画位相をこの時刻で
+ * 固定する。どちらも座標スナップショットではない (id と時刻スカラー)
+ * ため、レイアウト切替 (#28) でも再配置は不要
+ */
+private hitCinematic: {
+elapsedRealMs: number
+focus: Vec2
+skipRequested: boolean
+frozenBulletId: number | null
+frozenPhaseMs: number
+} | null = null
 /** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
 private pendingLongMove: PendingLongMove | null = null
 private nextEntityId = 1
@@ -432,6 +447,14 @@ this.hitCinematic = {
 elapsedRealMs: 0,
 focus: { x: state.player.x, y: state.player.y },
 skipRequested: false,
+// 凍結弾 (#32): plan の経路ごとの定義 + plan が null の経路の最寄り弾は
+// 純粋関数 hitCinematicFrozenBulletId が決める。凍結位相時刻は被弾
+// フレームの elapsedMs (時刻スカラー。座標は保持しない)
+frozenBulletId: hitCinematicFrozenBulletId(plan, state.enemyBullets, {
+x: state.player.x,
+y: state.player.y,
+}),
+frozenPhaseMs: state.elapsedMs,
 }
 }
 
@@ -533,6 +556,8 @@ this.hitDartPlan = anchors.dartPlan
 if (this.hitCinematic !== null && anchors.cinematicFocus !== null) {
 this.hitCinematic.focus = anchors.cinematicFocus
 }
+// 凍結情報 (#32) は再配置不要: frozenBulletId は id、frozenPhaseMs は
+// 時刻スカラーであり、座標スナップショットを持たないため
 // 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
 // 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
 // 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
@@ -1416,6 +1441,14 @@ if (!this.state) return
 const dt = deltaMs / 1000
 const state = this.state
 state.bullets = state.bullets.filter(bullet => {
+// 凍結弾 (#32): 現行では state.bullets に発射経路が無く凍結弾がここに
+// 存在することは無いが、敵弾側と同じ扱いに揃えておく
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+return true
+}
 bullet.x += bullet.vx * dt
 bullet.y += bullet.vy * dt
 const cullArea = this.layout.playArea
@@ -1581,6 +1614,14 @@ const homingTarget = { x: player.x, y: player.y}
 const convergePoint = { x: this.layout.viewCenter.x, y: this.layout.viewCenter.y }
 const twoStageTarget = { x: player.x, y: player.y, speed: TWO_STAGE_AIM_SPEED}
 state.enemyBullets = state.enemyBullets.filter(bullet => {
+// 凍結弾 (#32): シネマティック中は重力・振る舞い・位置積分・寿命/
+// カリングの全てをスキップして完全停止させる (除去もしない)
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+return true
+}
 this.gravity.applyTo(bullet, deltaMs)
 applyBulletBehaviors(bullet, {
 nowMs: state.elapsedMs,
@@ -1633,22 +1674,40 @@ for (const enemy of state.enemies) {
 this.trailLayer.add(enemy.id, enemy.x, enemy.y, COLORS.enemy, 4)
 }
 for (const bullet of state.enemyBullets) {
+// 凍結弾 (#32): トレイルへ新規追加しない。既存の点は TrailLayer の
+// 通常の減衰で自然に消える (カリングで消すことはしない)
+if (
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+) {
+continue
+}
 this.trailLayer.add(bullet.id, bullet.x, bullet.y, bullet.color, bullet.size)
 }
 this.trailLayer.update()
 this.fizzleLayer.update(state.elapsedMs)
 
+// 凍結位相時刻 (#32): シネマティック中はカラスと凍結弾の描画位相
+// (揺れ・羽ばたき・脈動・瞬き・回転・子火花) を被弾フレームの時刻で
+// 固定し、描画が全フレーム完全同一になるようにする
+const phaseMs = this.hitCinematic?.frozenPhaseMs ?? state.elapsedMs
+
 const g = this.entityGraphics
 g.clear()
 if (player.alive || this.hitCinematic !== null) {
-this.drawCrow(g, state.elapsedMs)
+this.drawCrow(g, phaseMs)
 }
 for (const enemy of state.enemies) {
 this.drawFireworkShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
 // v9: 弾は「花火の火花」として描く (濃いコア = 判定相当の見せ方、周りは装飾)
-drawFireworkBullet(g, bullet, state.elapsedMs)
+const bulletPhaseMs =
+this.hitCinematic !== null &&
+isFrozenBullet(bullet.id, this.hitCinematic.frozenBulletId)
+? phaseMs
+: state.elapsedMs
+drawFireworkBullet(g, bullet, bulletPhaseMs)
 }
 }
 
@@ -1665,9 +1724,11 @@ drawFireworkBullet(g, bullet, state.elapsedMs)
 private drawCrow(g: Graphics, elapsedMs: number): void {
 if (!this.state) return
 const player = this.state.player
+// 点滅も含め時間依存要素は全て引数の elapsedMs で決める (#32: シネマ
+// ティック中は凍結位相時刻が渡され、描画が完全に固定される)
 const blink =
-this.state.elapsedMs < this.state.invincibleUntilMs
-? 0.55 + 0.45 * Math.sin(this.state.elapsedMs * 0.02)
+elapsedMs < this.state.invincibleUntilMs
+? 0.55 + 0.45 * Math.sin(elapsedMs * 0.02)
 : 1
 const flap = Math.sin(elapsedMs * 0.018) * 5
 const haloPulse = 1 + 0.07 * Math.sin(elapsedMs * 0.004)
