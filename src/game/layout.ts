@@ -129,6 +129,101 @@ export function fitInsideDisplaySize(
 }
 
 /**
+ * タイトル画面の配置 (純粋関数、#28 追加ラウンド)。
+ * 横向きでは従来の固定座標 (VIEW 800×600 前提) と完全一致する。
+ * 縦向きでは、縦位置はビュー高さの比率 (viewHeight / 600) で伸ばして
+ * フレーム全体へ自然に散らし、横位置はビュー中心に置く。帯 (上部
+ * ネイビー帯・下部帯) は幅 = ビュー幅、高さはビュー高さの比率で
+ * 追随させる。文字サイズは横向きでは従来値のまま、縦向きでは
+ * ビュー幅 450 に収まるようタイトル・サブタイトル・説明だけ落とす
+ * (スタート表示と帯ラベルは従来サイズでも収まるため据え置き)。
+ */
+export type TitleSceneLayout = {
+  viewWidth: number
+  viewHeight: number
+  centerX: number
+  /** 上部ネイビー帯の高さ */
+  topBandHeight: number
+  /** 上部帯左端の赤セグメント幅 */
+  redSegmentWidth: number
+  /** 上部帯の見出しテキストの左端 x (赤セグメントの右 + 余白) */
+  frameLabelX: number
+  /** 下部ネイビー帯の y と高さ */
+  bottomBandY: number
+  bottomBandHeight: number
+  titleY: number
+  titleFontSize: number
+  subtitleY: number
+  subtitleFontSize: number
+  instructionsY: number
+  instructionsFontSize: number
+  instructionsLineHeight: number
+  startY: number
+  /** Debug ボタンの左上 (従来通り右下から固定オフセット) */
+  debugButtonX: number
+  debugButtonY: number
+}
+
+export function titleSceneLayout(layout: Layout): TitleSceneLayout {
+  const { viewWidth, viewHeight } = layout
+  const portrait = layout.id === 'portrait'
+  const yScale = viewHeight / 600
+  const topBandHeight = Math.round(34 * yScale)
+  const bottomBandHeight = Math.round(30 * yScale)
+  const redSegmentWidth = Math.round((64 * viewWidth) / 800)
+  return {
+    viewWidth,
+    viewHeight,
+    centerX: viewWidth / 2,
+    topBandHeight,
+    redSegmentWidth,
+    frameLabelX: redSegmentWidth + 12,
+    bottomBandY: viewHeight - bottomBandHeight,
+    bottomBandHeight,
+    titleY: Math.round(170 * yScale),
+    titleFontSize: portrait ? 54 : 64,
+    subtitleY: Math.round(232 * yScale),
+    subtitleFontSize: portrait ? 21 : 26,
+    instructionsY: Math.round(356 * yScale),
+    instructionsFontSize: portrait ? 15 : 18,
+    instructionsLineHeight: portrait ? 26 : 30,
+    startY: Math.round(472 * yScale),
+    debugButtonX: viewWidth - 130,
+    debugButtonY: viewHeight - 50,
+  }
+}
+
+/**
+ * ゲームオーバー画面の配置 (純粋関数、#28 追加ラウンド)。
+ * 横向きでは従来の固定座標と完全一致する。縦向きでは縦位置を
+ * ビュー高さの比率で伸ばし、'GAME OVER' の字サイズだけビュー幅に
+ * 収まるよう落とす。
+ */
+export type GameOverSceneLayout = {
+  viewWidth: number
+  viewHeight: number
+  centerX: number
+  gameOverY: number
+  gameOverFontSize: number
+  scoreY: number
+  hintY: number
+}
+
+export function gameOverSceneLayout(layout: Layout): GameOverSceneLayout {
+  const { viewWidth, viewHeight } = layout
+  const yScale = viewHeight / 600
+  return {
+    viewWidth,
+    viewHeight,
+    centerX: viewWidth / 2,
+    gameOverY: Math.round(220 * yScale),
+    gameOverFontSize: layout.id === 'portrait' ? 54 : 72,
+    scoreY: Math.round(320 * yScale),
+    hintY: Math.round(420 * yScale),
+  }
+}
+
+/**
  * 被弾シネマティックへ渡す「実際に見えている窓」(純粋関数)。
  * 新レイアウト方式では両向きともビュー全体が常に見えているため、
  * 窓 = アクティブなレイアウト全体 (中心 = ビュー中心、大きさ =
