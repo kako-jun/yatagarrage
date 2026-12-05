@@ -214,7 +214,11 @@ private uiCenterX = NEWS_SUPER_CENTER_X
 /** UI 層ローカル座標での可視領域の右端 x。横向きでは VIEW_WIDTH、縦向きでは可視幅 */
 private uiVisibleRightX = VIEW_WIDTH
 /**
- * ビューポートカメラの可視窓 (setViewportCamera で毎フレーム受け取る)。
+ * ビューポートカメラの可視窓 (setViewportCamera で受け取る)。
+ * main.ts の ticker は update() を先に実行し setViewportCamera は
+ * その後に呼ぶため、シネマティックが使うのは前フレームに受け取った
+ * 窓になる。被弾後はカメラ目標 (カラスの位置) が静止しパンが収束
+ * するため、この 1 フレーム遅れに実害はない。
  * 被弾シネマティックのズームはステージ変換の内側で合成されるため、
  * focus の寄せ先は画面全体ではなくこの窓の中心でなければならない
  * (viewportCamera.cinematicViewFromViewport で変換して使う)

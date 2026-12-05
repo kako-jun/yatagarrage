@@ -204,6 +204,13 @@ export type HitCinematicCamera = {
  * クランプする (端の接触では focus が中心からずれるが、カラスが
  * 可視窓の外へ出ることはない)。
  *
+ * 前提: 呼び出し側は viewSize ≤ VIEW×zoom を満たす窓を渡すこと
+ * (成分ごとに viewSize.x ≤ VIEW_WIDTH × zoom かつ
+ * viewSize.y ≤ VIEW_HEIGHT × zoom)。満たさないとクランプ区間が
+ * 逆転するが、現行の呼び出し経路では常に成立する (横向きでは窓 =
+ * 画面全体、縦向きでは可視幅 ≤ VIEW_WIDTH・高さ = VIEW_HEIGHT で、
+ * zoom ≥ 1 のため)。
+ *
  * 横向き (窓 = 画面全体) では従来のクランプ範囲
  * [viewSize * (1 - zoom), 0] と数値的に完全一致する。
  */
