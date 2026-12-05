@@ -3,10 +3,12 @@ import { areaCenter, areaFromPoint, areaRect, remapPointAcrossLayouts } from './
 import { computeAreaDanger } from './danger'
 import {
   fitInsideDisplaySize,
+  gameOverSceneLayout,
   LANDSCAPE_LAYOUT,
   layoutForAspect,
   layoutViewWindow,
   PORTRAIT_LAYOUT,
+  titleSceneLayout,
 } from './layout'
 
 describe('layout (レイアウト概念: #28)', () => {
@@ -71,6 +73,65 @@ describe('layout (レイアウト概念: #28)', () => {
       center: { x: 225, y: 400 },
       size: { x: 450, y: 800 },
     })
+  })
+})
+
+describe('タイトル / ゲームオーバー画面の配置 (#28 追加ラウンド)', () => {
+  it('titleSceneLayout: 横向きは従来の固定座標と完全一致する', () => {
+    const geo = titleSceneLayout(LANDSCAPE_LAYOUT)
+    expect(geo.centerX).toBe(400)
+    expect(geo.topBandHeight).toBe(34)
+    expect(geo.redSegmentWidth).toBe(64)
+    expect(geo.frameLabelX).toBe(76)
+    expect(geo.bottomBandY).toBe(570)
+    expect(geo.bottomBandHeight).toBe(30)
+    expect(geo.titleY).toBe(170)
+    expect(geo.titleFontSize).toBe(64)
+    expect(geo.subtitleY).toBe(232)
+    expect(geo.subtitleFontSize).toBe(26)
+    expect(geo.instructionsY).toBe(356)
+    expect(geo.instructionsFontSize).toBe(18)
+    expect(geo.instructionsLineHeight).toBe(30)
+    expect(geo.startY).toBe(472)
+    expect(geo.debugButtonX).toBe(670)
+    expect(geo.debugButtonY).toBe(550)
+  })
+
+  it('titleSceneLayout: 縦向きは帯がフレーム全面に追随し、要素が縦に散って収まる', () => {
+    const geo = titleSceneLayout(PORTRAIT_LAYOUT)
+    expect(geo.centerX).toBe(225)
+    // 帯は幅 = ビュー幅 (450) を前提に、高さはビュー高さ比率で追随する
+    expect(geo.viewWidth).toBe(450)
+    expect(geo.topBandHeight).toBe(Math.round(34 * (800 / 600)))
+    expect(geo.bottomBandY + geo.bottomBandHeight).toBe(800)
+    expect(geo.redSegmentWidth).toBe(Math.round((64 * 450) / 800))
+    expect(geo.frameLabelX).toBe(geo.redSegmentWidth + 12)
+    // 要素は上から順に並び、全てフレーム (0〜800) の内側にある
+    expect(geo.titleY).toBeLessThan(geo.subtitleY)
+    expect(geo.subtitleY).toBeLessThan(geo.instructionsY)
+    expect(geo.instructionsY).toBeLessThan(geo.startY)
+    expect(geo.startY).toBeLessThan(geo.bottomBandY)
+    // Debug ボタン (110×32) がフレーム右下の内側に収まる
+    expect(geo.debugButtonX + 110).toBeLessThanOrEqual(450)
+    expect(geo.debugButtonY + 32).toBeLessThanOrEqual(800)
+  })
+
+  it('gameOverSceneLayout: 横向きは従来の固定座標と完全一致する', () => {
+    const geo = gameOverSceneLayout(LANDSCAPE_LAYOUT)
+    expect(geo.centerX).toBe(400)
+    expect(geo.gameOverY).toBe(220)
+    expect(geo.gameOverFontSize).toBe(72)
+    expect(geo.scoreY).toBe(320)
+    expect(geo.hintY).toBe(420)
+  })
+
+  it('gameOverSceneLayout: 縦向きは要素が縦に散ってフレーム内に収まる', () => {
+    const geo = gameOverSceneLayout(PORTRAIT_LAYOUT)
+    expect(geo.centerX).toBe(225)
+    expect(geo.gameOverY).toBeLessThan(geo.scoreY)
+    expect(geo.scoreY).toBeLessThan(geo.hintY)
+    expect(geo.hintY).toBeLessThan(800)
+    expect(geo.gameOverFontSize).toBeLessThan(72)
   })
 })
 
