@@ -16,7 +16,7 @@ import {
   PatternContext,
   SpawnBulletInput,
 } from '../game/patterns'
-import { Bullet, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
+import { Bullet, shellBaseAngle, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
 
 const PATTERN_BUTTON_SIZE = 36
 const PATTERN_BUTTON_GAP = 2
@@ -60,6 +60,8 @@ export class DebugScene extends Container {
   private elapsedMs = 0
   private spiralAngle = { value: 0 }
   private rotationAngle = { value: 0 }
+  /** 発射回数の通算インデックス (0 始まり)。基準角を shellBaseAngle で進めるために使う */
+  private fireCount = 0
   private activePatternLabel = '弾幕ボタンを押してプレビュー'
   private gravityEnabled = true
   private toolbarButtons: ToolbarButton[] = []
@@ -86,6 +88,7 @@ export class DebugScene extends Container {
     this.elapsedMs = 0
     this.spiralAngle.value = 0
     this.rotationAngle.value = 0
+    this.fireCount = 0
     this.activePatternLabel = '弾幕ボタンを押してプレビュー'
     this.trailLayer.clear()
     this.entityGraphics.clear()
@@ -118,7 +121,7 @@ export class DebugScene extends Container {
       const row = Math.floor(i / PATTERN_BUTTONS_PER_ROW)
       const x = TOOLBAR_PADDING + col * (PATTERN_BUTTON_SIZE + PATTERN_BUTTON_GAP)
       const y = TOOLBAR_PADDING + row * (PATTERN_BUTTON_SIZE + PATTERN_BUTTON_GAP)
-      this.addPatternButton(pattern.id, pattern.label, x, y)
+      this.addPatternButton(pattern.id, pattern.name, pattern.label, x, y)
     }
 
     // Row 4 (bottom): toolbar buttons
@@ -159,7 +162,7 @@ export class DebugScene extends Container {
     this.toolbar.addChild(this.statusText)
   }
 
-  private addPatternButton(id: number, label: string, x: number, y: number): void {
+  private addPatternButton(id: number, name: string, label: string, x: number, y: number): void {
     const container = new Container()
     container.x = x
     container.y = y
@@ -186,7 +189,7 @@ export class DebugScene extends Container {
     container.addChild(text)
     container.on('pointerdown', (event: FederatedPointerEvent) => {
       event.stopPropagation()
-      this.firePattern(id, label)
+      this.firePattern(id, name, label)
     })
 
     this.toolbar.addChild(container)
@@ -263,11 +266,18 @@ export class DebugScene extends Container {
     this.originPoint = { x: local.x, y: local.y }
   }
 
-  private firePattern(id: number, label: string): void {
+  private firePattern(id: number, name: string, label: string): void {
     this.clearBullets()
     const pattern = PATTERNS.find(p => p.id === id)
     if (!pattern) return
-    this.activePatternLabel = `Pattern ${String(id).padStart(2, '0')}: ${label}`
+    // 基準角は発射のたびに黄金角ステップで進める (本編の打ち上げ玉と
+    // 同じ規則 shellBaseAngle)。以前は reset で 0 に戻るだけで発射では
+    // 進まず、スパイラル/回転が毎回同じ向きだった (#37 レビュー should-1)
+    this.spiralAngle.value = shellBaseAngle(this.fireCount)
+    this.rotationAngle.value = shellBaseAngle(this.fireCount)
+    this.fireCount++
+    // ステータス表示は「Pattern 01: 〈名前〉（〈説明〉）」形式 (#37)
+    this.activePatternLabel = `Pattern ${String(id).padStart(2, '0')}: ${name}（${label}）`
     this.updateStatusText()
 
     // Place a virtual "player" below the origin so direction-aimed patterns

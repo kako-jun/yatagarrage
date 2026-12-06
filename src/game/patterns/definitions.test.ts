@@ -1,5 +1,16 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import {
+  PLAY_AREA_BOTTOM,
+  PLAY_AREA_TOP,
+  SHELL_BURST_TIME_RATIO,
+  SHELL_LAUNCH_OFFSET_PX,
+  SHELL_LAUNCH_Y,
+  SHELL_RISE_DECEL,
+  shellBurstDurationMs,
+} from '../../types/GameState'
 import { PATTERNS } from './definitions'
+import { PATTERN_DESCRIPTIONS, PATTERN_NAMES } from './index'
 import { PatternContext, SpawnBulletInput } from './types'
 
 const makeCtx = (): {
@@ -61,9 +72,9 @@ describe('deterministic patterns spawn count', () => {
     3: 16,
     4: 24,
     5: 32,
-    6: 1,
-    7: 2,
-    8: 3,
+    6: 14,
+    7: 22,
+    8: 27,
     9: 5,
     11: 8,
     12: 8,
@@ -83,8 +94,8 @@ describe('deterministic patterns spawn count', () => {
     29: 1,
     30: 3,
     31: 16,
-    32: 6,
-    33: 6,
+    32: 24,
+    33: 24,
     34: 15,
   }
 
@@ -95,6 +106,35 @@ describe('deterministic patterns spawn count', () => {
       expect(spawned).toHaveLength(count)
     })
   }
+})
+
+describe('pattern names (#37)', () => {
+  // B: 全パターンへの日本語名付けが本実装の要。name の欠落・重複・
+  // index 写像の混線は、ここが唯一の担保になる
+  it('every pattern has a non-empty name', () => {
+    for (const pattern of PATTERNS) {
+      expect(pattern.name.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('pattern names are unique across all 35 patterns', () => {
+    const names = PATTERNS.map(p => p.name)
+    expect(new Set(names).size).toBe(PATTERNS.length)
+  })
+
+  it('PATTERN_NAMES resolves every id 1..35 to that pattern name', () => {
+    expect(Object.keys(PATTERN_NAMES)).toHaveLength(35)
+    for (const pattern of PATTERNS) {
+      expect(PATTERN_NAMES[pattern.id]).toBe(pattern.name)
+    }
+  })
+
+  it('PATTERN_DESCRIPTIONS resolves every id 1..35 to that pattern label (no cross-wiring)', () => {
+    expect(Object.keys(PATTERN_DESCRIPTIONS)).toHaveLength(35)
+    for (const pattern of PATTERNS) {
+      expect(PATTERN_DESCRIPTIONS[pattern.id]).toBe(pattern.label)
+    }
+  })
 })
 
 describe('non-deterministic patterns', () => {
@@ -135,6 +175,33 @@ describe('scheduled patterns', () => {
     expect(scheduled).toHaveLength(10)
     expect(scheduled[0].delayMs).toBe(0)
     expect(scheduled[9].delayMs).toBe(450)
+  })
+
+  // C (#37): 遅延型は開花点のスナップショットから遅れて出るため、
+  // 「遅延コールバックを全て実行した後の総発射数」が花火としての
+  // 発射数になる (docs のカタログの発射数もこの総数で記載する)
+  it('pattern 20 spawns 5 bullets in total once all delayed callbacks run', () => {
+    const { ctx, spawned, scheduled } = makeCtx()
+    findPattern(20).fire(ctx)
+    expect(spawned).toHaveLength(0)
+    for (const s of scheduled) s.fn()
+    expect(spawned).toHaveLength(5)
+  })
+
+  it('pattern 27 spawns 24 bullets in total once all delayed callbacks run', () => {
+    const { ctx, spawned, scheduled } = makeCtx()
+    findPattern(27).fire(ctx)
+    expect(spawned).toHaveLength(0)
+    for (const s of scheduled) s.fn()
+    expect(spawned).toHaveLength(24)
+  })
+
+  it('pattern 28 spawns 10 bullets in total once all delayed callbacks run', () => {
+    const { ctx, spawned, scheduled } = makeCtx()
+    findPattern(28).fire(ctx)
+    expect(spawned).toHaveLength(0)
+    for (const s of scheduled) s.fn()
+    expect(spawned).toHaveLength(10)
   })
 })
 
@@ -286,5 +353,81 @@ describe('geometric patterns', () => {
     for (let i = 0; i < 32; i += 1) {
       expect(got[i]).toBeCloseTo((Math.PI * 2 * i) / 32)
     }
+  })
+})
+
+describe('docs catalog consistency (#37)', () => {
+  // B-docs: docs/danmaku-patterns.md のカタログ表と docs/game-balance.md の
+  // 定数表が実装の正本 (PATTERNS / GameState 定数) と一致することを守る。
+  // docs は手書きのため、パターン名・label・発射数・玉定数の改訂時に
+  // 実装だけ / docs だけが進むドリフトが起きやすい
+  const repoRoot = new URL('../../../', import.meta.url)
+  const readDoc = (name: string) => readFileSync(new URL(`docs/${name}`, repoRoot), 'utf8')
+
+  // カタログの発射数 (遅延型は遅延コールバック実行後の総数)
+  const catalogCounts: Record<number, number> = {
+    1: 5, 2: 8, 3: 16, 4: 24, 5: 32, 6: 14, 7: 22, 8: 27, 9: 5, 10: 10,
+    11: 8, 12: 8, 13: 4, 14: 4, 15: 8, 16: 3, 17: 5, 18: 5, 19: 4, 20: 5,
+    21: 20, 22: 4, 23: 7, 24: 7, 25: 16, 26: 18, 27: 24, 28: 10, 29: 1,
+    30: 3, 31: 16, 32: 24, 33: 24, 34: 15, 35: 5,
+  }
+
+  const catalogRows = () => {
+    const rows = new Map<number, { name: string; label: string; count: number }>()
+    for (const line of readDoc('danmaku-patterns.md').split('\n')) {
+      const m = line.match(/^\| (\d+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|/)
+      if (!m) continue
+      rows.set(Number(m[1]), {
+        name: m[2].trim(),
+        label: m[3].trim(),
+        count: Number.parseInt(m[4], 10),
+      })
+    }
+    return rows
+  }
+
+  it('danmaku-patterns.md catalog lists all 35 ids with the implementation name and label', () => {
+    const rows = catalogRows()
+    expect(rows.size).toBe(35)
+    for (const pattern of PATTERNS) {
+      const row = rows.get(pattern.id)
+      expect(row?.name).toBe(pattern.name)
+      expect(row?.label).toBe(pattern.label)
+    }
+  })
+
+  it('danmaku-patterns.md catalog shot counts match the catalog totals (delayed patterns included)', () => {
+    const rows = catalogRows()
+    for (const [id, count] of Object.entries(catalogCounts)) {
+      expect(rows.get(Number(id))?.count).toBe(count)
+    }
+  })
+
+  it('game-balance.md shell constants match the implementation constants', () => {
+    const doc = readDoc('game-balance.md')
+    expect(doc).toMatch(new RegExp(`SHELL_RISE_DECEL\` \\| ${SHELL_RISE_DECEL}`))
+    expect(doc).toMatch(new RegExp(`SHELL_BURST_TIME_RATIO\` \\| ${SHELL_BURST_TIME_RATIO}`))
+    expect(doc).toMatch(new RegExp(`SHELL_LAUNCH_OFFSET_PX\` \\| ${SHELL_LAUNCH_OFFSET_PX}`))
+    // 初速域 400〜500 は GameScene の非公開定数のため docs 側の表記で固定する
+    expect(doc).toMatch(/SHELL_VY0_SPEED_MIN\/MAX` \| 400-500/)
+    expect(doc).toContain(`y = ${SHELL_LAUNCH_Y}`)
+  })
+
+  it('game-balance.md burst duration and burst height ranges match the analytic values', () => {
+    const doc = readDoc('game-balance.md')
+    const durationMin = Math.round(shellBurstDurationMs(-400))
+    const durationMax = Math.round(shellBurstDurationMs(-500))
+    const burstY = (vy0: number): number => {
+      const t = shellBurstDurationMs(vy0) / 1000
+      return SHELL_LAUNCH_Y - (Math.abs(vy0) * t - (SHELL_RISE_DECEL / 2) * t * t)
+    }
+    const ySlow = Math.round(burstY(-400))
+    const yFast = Math.round(burstY(-500))
+    // 解析範囲そのものがプレイエリア内に収まることが前提
+    expect(burstY(-400)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
+    expect(burstY(-500)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+    expect(doc).toContain(`${durationMin}`)
+    expect(doc).toContain(`${durationMax}`)
+    expect(doc).toContain(`${yFast}-${ySlow}`)
   })
 })

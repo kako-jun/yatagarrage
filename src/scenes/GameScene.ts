@@ -73,47 +73,45 @@ import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import type { GameSceneTestHook, IntegrationBulletSpec} from '../testing/integrationTestHook'
 import {
+advanceShell,
 Bullet,
 Enemy,
-ENEMY_SPAWN_Y,
 GameState,
+SHELL_LAUNCH_OFFSET_PX,
+shellBaseAngle,
+shellBurstDurationMs,
+shellRiseDecelForPlayAreaHeight,
+shellScaleForPlayAreaHeight,
 TWO_STAGE_AIM_SPEED,
 type Vec2,
 } from '../types/GameState'
 
+/** 打ち上げ間隔 (ms)。玉はこの間隔で 1 発ずつ打ち上がる (#37) */
 const ENEMY_SPAWN_INTERVAL_MS = 1000
 /**
- * 初回敵スポーン時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
+ * 初回打ち上げ時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
  * 開幕の時間軸が毎回固定だった問題への仕様変更で、出現位置・パターンと
- * 同様に初回スポーン時刻も毎回変わるようにする。2 体目以降のスポーン
- * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない
+ * 同様に初回打ち上げ時刻も毎回変わるようにする。2 発目以降の打ち上げ
+ * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない。
+ * #37 で敵モデルが打ち上げ玉に変わったが、この窓の趣旨 (初回登場
+ * 時刻 2000〜3000ms) は「初回打ち上げ時刻」としてそのまま維持する
  */
 export const FIRST_ENEMY_SPAWN_TIME_MIN_MS = 2000
 export const FIRST_ENEMY_SPAWN_TIME_MAX_MS = 3000
-const ENEMY_FALL_SPEED_MIN = 100
-const ENEMY_FALL_SPEED_MAX = 200
-const ENEMY_FIRE_INTERVAL_MIN = 800
-const ENEMY_FIRE_INTERVAL_MAX = 1500
 /**
- * 初弾遅延のランダム範囲 (ms、スポーンから初発まで。#33)。
- * 従来は 1500ms 固定で、初回スポーン時刻の固定と合わせて開幕の
- * 初弾・初赤化の時刻が毎回同じになっていた。2 発目以降の射撃間隔
- * (ENEMY_FIRE_INTERVAL_MIN/MAX) の意味は変えない
+ * 打ち上げ玉の初速の大きさの範囲 (px/s、#37)。実際の vy はこの値の
+ * 負数 (上向き)。減速 SHELL_RISE_DECEL = 300 px/s²・導火係数 0.88 と
+ * 合わせると、導火時間は約 1173〜1467ms、開花点は横向きで
+ * y ≈ 169〜317 (打ち上げ Y = 580 基準) に分布する
+ * (docs/game-balance.md の打ち上げ玉節に幾何の検証を記載)。
+ * これらは横向き (プレイエリア高さ 560px) 基準の値で、実際の
+ * 初速・減速は launchShell がレイアウトのプレイエリア高さ比
+ * (shellScaleForPlayAreaHeight) でスケールする。初速と減速を同じ
+ * 倍率で動かすため導火時間はレイアウトに依らず不変で、開花点の
+ * 相対位置 (高さ比) が両レイアウトで揃う (#37 レビュー question)
  */
-export const FIRST_SHOT_DELAY_MIN_MS = 1000
-export const FIRST_SHOT_DELAY_MAX_MS = 2000
-/**
- * 射撃間隔の抽選割合 ratio (0〜1) を初弾遅延 (ms) へ線形に写す純粋関数
- * (#33)。ratio は spawnEnemy が射撃間隔の抽選値から導く割合で、この
- * 関数は rng を消費しない (純粋計算のみ)。境界は ratio = 0 で
- * FIRST_SHOT_DELAY_MIN_MS、ratio = 1 で FIRST_SHOT_DELAY_MAX_MS
- */
-export function firstShotDelayFromRatio(ratio: number): number {
-return (
-FIRST_SHOT_DELAY_MIN_MS +
-ratio * (FIRST_SHOT_DELAY_MAX_MS - FIRST_SHOT_DELAY_MIN_MS)
-)
-}
+const SHELL_VY0_SPEED_MIN = 400
+const SHELL_VY0_SPEED_MAX = 500
 const BULLET_DEFAULT_LIFESPAN_MS = 6000
 const BULLET_DEFAULT_RADIUS = 4
 const ENEMY_RADIUS = 15
@@ -255,6 +253,11 @@ frozenPhaseMs: number
 /** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
 private pendingLongMove: PendingLongMove | null = null
 private nextEntityId = 1
+/**
+ * 打ち上げ成功回数の通算インデックス (0 始まり、#37 レビュー should-1)。
+ * 開花時の基準角 (shellBaseAngle) の決定にだけ使う。rng は消費しない
+ */
+private launchCount = 0
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
 private rng: () => number
@@ -357,17 +360,17 @@ this.selectArea(index)
 
 initWithState(state: GameState): void {
 this.state = state
-// 開幕タイムラインのランダム化 (#33): 初回スポーン時刻を
-// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。スポーンの
+// 開幕タイムラインのランダム化 (#33): 初回打ち上げ時刻を
+// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。打ち上げの
 // ゲートは elapsedMs - enemySpawnAt >= ENEMY_SPAWN_INTERVAL_MS なので、
-// 抽選した初回スポーン時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
+// 抽選した初回打ち上げ時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
 // enemySpawnAt に入れる (復元 state では elapsedMs を起点にする。
 // nextScoreAt 等の他の初期時刻と同じ流儀)。
 // 抽選をここで行う理由: rng は GameScene 側にしか無く、
 // createInitialGameState は rng を持たない純粋な初期状態生成として
 // 保ちたいため (その enemySpawnAt = 1500 はここで上書きされる仮の値)。
-// rng 消費はゲーム開始時にこの 1 回だけで、spawnEnemy 内の既存の抽選
-// (vy → 候補 x → patternId → 射撃間隔) の回数・順序は変えない
+// rng 消費はゲーム開始時にこの 1 回だけで、launchShell 内の抽選
+// (vy0 → 候補 x → patternId) の回数・順序は変えない
 state.enemySpawnAt =
 state.elapsedMs +
 (FIRST_ENEMY_SPAWN_TIME_MIN_MS - ENEMY_SPAWN_INTERVAL_MS) +
@@ -375,6 +378,7 @@ this.rng() *
 (FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
 this.scheduled = []
 this.nextEntityId = 1
+this.launchCount = 0
 state.selectedArea = areaFromPoint(state.player.x, state.player.y)
 state.path = []
 state.microOffset = { x: 0, y: 0}
@@ -623,14 +627,15 @@ this.hitCinematic.focus = anchors.cinematicFocus
 }
 // 凍結情報 (#32) は再配置不要: frozenBulletId は id、frozenPhaseMs は
 // 時刻スカラーであり、座標スナップショットを持たないため
-// 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
-// 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
-// 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
-// 危険度計算が源として数える範囲 (±80px) に合わせる: その外の敵は
-// 危険度へ一切寄与しない (赤予告に出ない) ため残す意味がなく、
-// ±80 以内の敵は home / 投影として危険度に効くので落下カリングに
-// 任せる (docs/architecture.md「プレイエリア外へ出たものは通常の
-// カリングで消える」を敵の x 方向についても成立させる)
+// 新プレイエリアの x 範囲外の玉はここで除去する (#28 S1)。玉の
+// 通常の消滅は開花 (burstAt) でしか起きないため、横→縦切替で右側に
+// 残った玉が画面外から開花して弾を出し続けてしまう。除去マージンは
+// danger.ts の危険度計算が源として数える範囲 (±80px) に合わせる:
+// その外の玉は危険度へ一切寄与しない (赤予告に出ない) ため残す
+// 意味がなく、±80 以内の玉は home / 投影として危険度に効くので
+// 開花での消滅に任せる (docs/architecture.md「プレイエリア外へ
+// 出たものは通常のカリングで消える」を玉の x 方向についても
+// 成立させる)
 const area = layout.playArea
 state.enemies = state.enemies.filter(enemy => {
 if (enemy.x < area.left - 80 || enemy.x > area.right + 80) {
@@ -646,7 +651,7 @@ this.updateUI()
 createTestHook(): GameSceneTestHook {
 let steppedFrames = 0
 let rngCalls = 0
-// rng の消費数を数える (spawnEnemy の再抽選回数の観測用)。
+// rng の消費数を数える (launchShell の再抽選回数の観測用)。
 // フック生成時 = テストモードでしか差し替わらない
 const baseRng = this.rng
 this.rng = () => {
@@ -735,7 +740,7 @@ spawnEnemyNow: () => {
 if (!this.state) return { spawned: false, rngCallsUsed: 0 }
 const before = this.state.enemies.length
 const callsBefore = rngCalls
-this.spawnEnemy()
+this.launchShell()
 return { spawned: this.state.enemies.length > before, rngCallsUsed: rngCalls - callsBefore }
 },
 setRngSequence: values => {
@@ -1558,88 +1563,103 @@ if (!this.state) return
 const state = this.state
 if (state.elapsedMs - state.enemySpawnAt < ENEMY_SPAWN_INTERVAL_MS) return
 state.enemySpawnAt = state.elapsedMs
-this.spawnEnemy()
+this.launchShell()
 }
 
-private spawnEnemy(): void {
+/**
+ * 打ち上げ玉を 1 発打ち上げる (#37)。玉はプレイエリア下端の外から
+ * 上昇し、導火時刻 (burstAt) に開花して消える一発完結モデルで、
+ * 旧「上端から落下しながら撃ち続ける砲台」は廃止した。
+ *
+ * rng の消費順序 (統合フック setRngSequence の決定論再現のため固定し、
+ * 無駄な消費を足さない): 1. vy0 (初速) → 2. 候補 x (再抽選のたびに
+ * 1 回) → 3. patternId (打ち上げ成功時のみ)。
+ * 開花時の基準角は rng から引かず、打ち上げ回数インデックスから
+ * 決定的に導く (shellBaseAngle) ため、消費順序・消費数は変わらない
+ */
+private launchShell(): void {
 if (!this.state) return
-const vy = ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN)
-// 安全エリア保証 (spawnGuard.enemySpawnOk): 敵本体だけの危険度
-// 寄与が重なってエリアが赤くなる位置にはスポーンさせない。
+// 初速・減速はプレイエリア高さ比でスケールする (縦向きでも開花点が
+// 相対的に上部〜中部の帯に分布するように。GameState 側の根拠コメント
+// と docs/game-balance.md の幾何検証を参照)
+const playAreaHeight = this.layout.playArea.bottom - this.layout.playArea.top
+const riseDecel = shellRiseDecelForPlayAreaHeight(playAreaHeight)
+const vy =
+-(SHELL_VY0_SPEED_MIN + this.rng() * (SHELL_VY0_SPEED_MAX - SHELL_VY0_SPEED_MIN)) *
+shellScaleForPlayAreaHeight(playAreaHeight)
+// 安全エリア保証 (spawnGuard.enemySpawnOk): 玉本体だけの危険度
+// 寄与が重なってエリアが赤くなる位置には打ち上げない。
 // 位置を最大 ENEMY_SPAWN_MAX_ATTEMPTS 回まで引き直し、すべて
-// 不可なら今回のスポーン自体を見送る (次回は 1 秒後)
+// 不可なら今回の打ち上げ自体を見送る (次回は 1 秒後)
 let x: number | null = null
 for (let attempt = 0; attempt < ENEMY_SPAWN_MAX_ATTEMPTS; attempt++) {
 const spawnArea = this.layout.playArea
 const candidateX =
 spawnArea.left + 50 + this.rng() * (spawnArea.right - spawnArea.left - 100)
-if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout)) {
+if (
+this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.state.elapsedMs, this.layout)
+) {
 x = candidateX
 break
 }
 }
 if (x === null) return
-// rng の消費順序は従来のオブジェクトリテラルの評価順 (vy → 候補 x →
-// patternId → 射撃間隔) のまま変えないため、patternId を先に確定させる
 const patternId = 1 + Math.floor(this.rng() * PATTERN_COUNT)
-const shootIntervalMs =
-ENEMY_FIRE_INTERVAL_MIN +
-this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
-// 初弾遅延のランダム化 (#33): 新しい rng 抽選は足さず、直前の射撃間隔の
-// 抽選値の割合を再利用して FIRST_SHOT_DELAY_MIN_MS〜MAX_MS の窓へ写す。
-// これにより spawnEnemy の rng 消費回数・順序 (vy → 候補 x →
-// patternId → 射撃間隔) は従来通りで、統合フック setRngSequence の
-// 再現性も保たれる。初弾遅延は全ての敵にこの同じ経路で適用する
-// (2 体目以降の敵の初弾もこの窓で決まる)。射撃間隔が長い敵ほど
-// 初弾も遅くなる相関が生じるが、敵ごとの「撃ち始める間合い」の
-// 個体差として一貫した写像になっている
-const firstShotDelayMs = firstShotDelayFromRatio(
-(shootIntervalMs - ENEMY_FIRE_INTERVAL_MIN) /
-(ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
-)
+const now = this.state.elapsedMs
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
-y: ENEMY_SPAWN_Y,
+y: this.layout.playArea.bottom + SHELL_LAUNCH_OFFSET_PX,
 vx: 0,
 vy,
 radius: ENEMY_RADIUS,
 alive: true,
 patternId,
-spawnedAt: this.state.elapsedMs,
-shootIntervalMs,
-nextShootAt: this.state.elapsedMs + firstShotDelayMs,
-spiralAngle: 0,
-rotationAngle: 0,
+spawnedAt: now,
+burstAt: now + shellBurstDurationMs(vy, riseDecel),
+riseDecel,
+// 開花時の基準角: 玉ごとに打ち上げ回数由来の黄金角ステップで
+// 変わる (shellBaseAngle)。スパイラル/回転パターンが毎回同じ
+// 向きで開花しないためのもので、rng は消費しない (should-1)
+spiralAngle: shellBaseAngle(this.launchCount),
+rotationAngle: shellBaseAngle(this.launchCount),
 }
+this.launchCount++
 this.state.enemies.push(enemy)
 }
 
 private updateEnemies(deltaMs: number): void {
 if (!this.state) return
-const dt = deltaMs / 1000
 const state = this.state
 state.enemies = state.enemies.filter(enemy => {
-enemy.x += enemy.vx * dt
-enemy.y += enemy.vy * dt
-if (enemy.y > this.layout.playArea.bottom + 30) {
+// 玉の物理: 一定減速で上昇する (spawnGuard の先読みと同規則)。
+// 進行は純粋関数 advanceShell に寄せる (大きなフレーム落ちでは
+// 行き過ぎた位置で開花する現行挙動も含め、そちらで固定する)
+const advanced = advanceShell(enemy, state.elapsedMs, deltaMs)
+enemy.vy = advanced.vy
+enemy.x = advanced.x
+enemy.y = advanced.y
+if (advanced.burst) {
+// 開花: パターンを 1 回だけ発射して玉は消える。scheduleDelay の
+// 遅延発射は開花点のスナップショットから出る (burstShell 側の
+// ctx.enemy がこの時点の座標を閉じ込める) ため、そのまま成立する
+this.burstShell(enemy)
 this.trailLayer.remove(enemy.id)
 return false
-}
-if (state.elapsedMs >= enemy.nextShootAt) {
-this.enemyShoot(enemy)
-enemy.nextShootAt = state.elapsedMs + enemy.shootIntervalMs
 }
 return true
 })
 }
 
-private enemyShoot(enemy: Enemy): void {
+/** 開花: 玉のパターンを 1 回だけ発射する (#37。旧 enemyShoot の周回発射は廃止) */
+private burstShell(enemy: Enemy): void {
 if (!this.state) return
 const state = this.state
 const player = state.player
-const spiralRef = { value: enemy.spiralAngle}
-const rotationRef = { value: enemy.rotationAngle}
+// 基準角は開花の入力として渡すだけ: パターン側は ref を進めず、
+// 玉は開花と同時に除去されるため、ref の値を玉へ書き戻す処理は
+// 置かない (旧書き戻しは書き戻し先が即除去される死んだ処理だった。
+// #37 レビュー should-1)
 firePattern(enemy.patternId, {
 enemy: { x: enemy.x, y: enemy.y},
 player: { x: player.x, y: player.y},
@@ -1648,11 +1668,9 @@ now: state.elapsedMs,
 spawn: input => this.spawnEnemyBullet(input),
 scheduleDelay: (delayMs, fn) =>
 this.scheduled.push({ fireAt: state.elapsedMs + delayMs, fn}),
-spiralAngleRef: spiralRef,
-rotationAngleRef: rotationRef,
+spiralAngleRef: { value: enemy.spiralAngle},
+rotationAngleRef: { value: enemy.rotationAngle},
 })
-enemy.spiralAngle = spiralRef.value
-enemy.rotationAngle = rotationRef.value
 }
 
 /**
@@ -1806,11 +1824,11 @@ crowG.clear()
 if (player.alive || this.hitCinematic !== null) {
 this.drawCrow(crowG, phaseMs)
 }
-// 花火の殻・敵弾はドット化レイヤー内の Graphics へ描く (#32)
+// 打ち上げ玉・敵弾はドット化レイヤー内の Graphics へ描く (#32)
 const g = this.fireworkGraphics
 g.clear()
 for (const enemy of state.enemies) {
-this.drawFireworkShell(g, enemy, state.elapsedMs)
+this.drawRisingShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
 // v9: 弾は「花火の火花」として描く (濃いコア = 判定相当の見せ方、周りは装飾)
@@ -1912,22 +1930,37 @@ g.circle(cx, cy - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * bli
 g.circle(cx, cy + 1, 3).fill({ color: 0xffffff, alpha: blink})
 }
 
-/** 花火玉: 光晕 + 回転する星形の導火 + 芯 */
-private drawFireworkShell(g: Graphics, enemy: Enemy, elapsedMs: number): void {
-const rot = elapsedMs * 0.003 + enemy.id * 1.7
-g.circle(enemy.x, enemy.y, enemy.radius * 1.9).fill({ color: COLORS.enemy, alpha: 0.13})
-for (let s = 0; s < 8; s++) {
-const a = rot + (s * Math.PI) / 4
-const x2 = enemy.x + Math.cos(a) * enemy.radius * 1.25
-const y2 = enemy.y + Math.sin(a) * enemy.radius * 1.25
-g.moveTo(enemy.x, enemy.y).lineTo(x2, y2).stroke({
+/**
+ * 打ち上げ玉 (#37): 明るい芯 + 下向きの火花の尾 + ちらつき。
+ * ドット化レイヤー (PixelFireworkLayer) 内の Graphics へ描くため、
+ * 開花した星 (敵弾) と同じドット粒度で表示される。尾は上昇方向と
+ * 逆 (下向き) に伸ばし、玉ごとの位相で長さと明滅が揺れる。
+ * ちらつきは elapsedMs と玉 id だけで決まる決定論的な位相にする
+ */
+private drawRisingShell(g: Graphics, enemy: Enemy, elapsedMs: number): void {
+const phase = enemy.id * 1.7
+const flicker = 0.75 + 0.25 * Math.sin(elapsedMs * 0.045 + phase)
+// 光晕
+g.circle(enemy.x, enemy.y, enemy.radius * 1.9).fill({ color: COLORS.enemy, alpha: 0.13 * flicker})
+// 下向きの火花の尾: 玉の真下から放射状に短い火花を 5 本、
+// 位相で長さを変えながら落とす
+for (let s = 0; s < 5; s++) {
+const spread = (s - 2) * 0.22
+const tailLen =
+enemy.radius * (1.1 + 0.5 * Math.sin(elapsedMs * 0.03 + phase + s * 1.3))
+const x2 = enemy.x + Math.sin(spread) * tailLen
+const y2 = enemy.y + Math.cos(spread) * tailLen
+g.moveTo(enemy.x, enemy.y + enemy.radius * 0.4).lineTo(x2, y2).stroke({
 width: 2,
-color: 0xff8855,
-alpha: 0.8,
+color: 0xffaa33,
+alpha: 0.55 * flicker,
 })
+// 尾の先の火花 (点)
+g.circle(x2, y2, 1.8).fill({ color: 0xffd166, alpha: 0.8 * flicker})
 }
-g.circle(enemy.x, enemy.y, enemy.radius * 0.62).fill({ color: COLORS.enemy})
-g.circle(enemy.x, enemy.y, enemy.radius * 0.3).fill({ color: 0xffd166})
+// 明るい芯 (外周の玉体 + 白熱した中心)
+g.circle(enemy.x, enemy.y, enemy.radius * 0.62).fill({ color: COLORS.enemy, alpha: flicker})
+g.circle(enemy.x, enemy.y, enemy.radius * 0.3).fill({ color: 0xfff3c4, alpha: flicker})
 }
 
 }

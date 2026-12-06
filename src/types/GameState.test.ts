@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { areaCenter, areaFromPoint } from '../game/areas'
 import {
+  advanceShell,
   createInitialGameState,
-  ENEMY_SPAWN_Y,
+  SHELL_BASE_ANGLE_STEP_RAD,
+  SHELL_BURST_TIME_RATIO,
+  SHELL_LAUNCH_OFFSET_PX,
+  SHELL_LAUNCH_Y,
+  SHELL_RISE_DECEL,
+  shellBaseAngle,
+  shellBurstDurationMs,
+  shellRiseDecelForPlayAreaHeight,
+  shellScaleForPlayAreaHeight,
   PLAY_AREA_BOTTOM,
   PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
@@ -119,9 +128,171 @@ describe('REG-04: two-stage aim speed constant', () => {
   })
 })
 
-describe('enemy spawn Y constant', () => {
-  it('ENEMY_SPAWN_Y is PLAY_AREA_TOP - 20 (currently -20)', () => {
-    expect(ENEMY_SPAWN_Y).toBe(PLAY_AREA_TOP - 20)
-    expect(ENEMY_SPAWN_Y).toBe(-20)
+describe('shell launch constants (#37)', () => {
+  it('SHELL_LAUNCH_Y is PLAY_AREA_BOTTOM + 20 (currently 580)', () => {
+    expect(SHELL_LAUNCH_Y).toBe(PLAY_AREA_BOTTOM + SHELL_LAUNCH_OFFSET_PX)
+    expect(SHELL_LAUNCH_Y).toBe(580)
+  })
+
+  it('shellBurstDurationMs peaks at 88% of the rise to the apex', () => {
+    // 初速 300 px/s・減速 300 px/s² なら頂点は 1 秒後、導火はその 88%
+    expect(shellBurstDurationMs(-300)).toBeCloseTo(880)
+    expect(SHELL_RISE_DECEL).toBe(300)
+  })
+
+  // A (#37 テスト追随): 導火時間は初速の大きさだけで決まる
+  // (|vy0| / 300 × 0.88 × 1000)。実プレイの初速域 400〜500 の値を固定する
+  it('shellBurstDurationMs is about 1173.33ms for |vy0| = 400 (slowest launch)', () => {
+    expect(shellBurstDurationMs(-400)).toBeCloseTo(1173.3333, 3)
+  })
+
+  it('shellBurstDurationMs is 1320ms for |vy0| = 450 (mid launch)', () => {
+    expect(shellBurstDurationMs(-450)).toBeCloseTo(1320, 3)
+  })
+
+  it('shellBurstDurationMs is about 1466.67ms for |vy0| = 500 (fastest launch)', () => {
+    expect(shellBurstDurationMs(-500)).toBeCloseTo(1466.6667, 3)
+  })
+
+  it('shellBurstDurationMs is symmetric in the sign of vy0', () => {
+    // 符号は向きの違いだけで、導火時間は |vy0| の関数 (厳密に一致する)
+    expect(shellBurstDurationMs(450)).toBe(shellBurstDurationMs(-450))
+    expect(shellBurstDurationMs(400)).toBe(shellBurstDurationMs(-400))
+  })
+
+  it('shellBurstDurationMs is 0 for a stationary shell (vy0 = 0)', () => {
+    expect(shellBurstDurationMs(0)).toBe(0)
+  })
+
+  it('shellBurstDurationMs grows strictly with |vy0|', () => {
+    expect(shellBurstDurationMs(-400)).toBeLessThan(shellBurstDurationMs(-450))
+    expect(shellBurstDurationMs(-450)).toBeLessThan(shellBurstDurationMs(-500))
+  })
+
+  it('shell constants are fixed at ratio 0.88 / decel 300 / offset 20', () => {
+    // docs/game-balance.md の定数表と一致させる正本値 (#37)
+    expect(SHELL_BURST_TIME_RATIO).toBe(0.88)
+    expect(SHELL_RISE_DECEL).toBe(300)
+    expect(SHELL_LAUNCH_OFFSET_PX).toBe(20)
+  })
+
+  // 開花点 y の解析値: 等加速度運動 y = 打ち上げ Y − (|vy0|·t − 減速/2·t²)、
+  // t = 導火時間 (秒)。玉は頂点に達する前に開花するため、開花点は
+  // プレイエリアの上部〜中部に収まる (docs/game-balance.md の幾何検証)
+  const burstY = (vy0: number): number => {
+    const t = shellBurstDurationMs(vy0) / 1000
+    return SHELL_LAUNCH_Y - (Math.abs(vy0) * t - (SHELL_RISE_DECEL / 2) * t * t)
+  }
+
+  it('burst point for |vy0| = 400 is about y=317, inside the play area', () => {
+    expect(burstY(-400)).toBeCloseTo(317.17, 2)
+    expect(burstY(-400)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
+    expect(burstY(-400)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+  })
+
+  it('burst point for |vy0| = 500 is about y=169, inside the play area', () => {
+    expect(burstY(-500)).toBeCloseTo(169.33, 2)
+    expect(burstY(-500)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
+    expect(burstY(-500)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+  })
+})
+
+describe('shell base angle (#37 レビュー should-1)', () => {
+  it('shellBaseAngle(0) is 0 and each launch advances by the golden angle', () => {
+    expect(shellBaseAngle(0)).toBe(0)
+    expect(shellBaseAngle(1)).toBeCloseTo(SHELL_BASE_ANGLE_STEP_RAD)
+    expect(SHELL_BASE_ANGLE_STEP_RAD).toBeCloseTo(2.39996, 4)
+  })
+
+  it('consecutive launches all get different base angles (no repetition in 35 launches)', () => {
+    const angles = Array.from({ length: 35 }, (_, i) => shellBaseAngle(i))
+    for (const a of angles) {
+      expect(a).toBeGreaterThanOrEqual(0)
+      expect(a).toBeLessThan(Math.PI * 2)
+    }
+    // 黄金角ステップは無理数比のため、少なくとも 35 玉では実質重ならない
+    for (let i = 0; i < angles.length; i++) {
+      for (let j = i + 1; j < angles.length; j++) {
+        expect(Math.abs(angles[i] - angles[j])).toBeGreaterThan(0.01)
+      }
+    }
+  })
+
+  it('shellBaseAngle is deterministic (same index, same angle, no rng)', () => {
+    expect(shellBaseAngle(7)).toBe(shellBaseAngle(7))
+  })
+})
+
+describe('shell rise scaling by layout (#37 レビュー question)', () => {
+  const PORTRAIT_HEIGHT = 747
+  const PORTRAIT_LAUNCH_Y = PORTRAIT_HEIGHT + SHELL_LAUNCH_OFFSET_PX
+
+  it('scale is 1 for the landscape play area height and >1 for portrait', () => {
+    expect(shellScaleForPlayAreaHeight(PLAY_AREA_BOTTOM - PLAY_AREA_TOP)).toBe(1)
+    expect(shellRiseDecelForPlayAreaHeight(PLAY_AREA_BOTTOM - PLAY_AREA_TOP)).toBe(SHELL_RISE_DECEL)
+    expect(shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)).toBeCloseTo(747 / 560)
+  })
+
+  it('scaling vy0 and decel by the same factor keeps the burst duration unchanged', () => {
+    const scale = shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const decel = shellRiseDecelForPlayAreaHeight(PORTRAIT_HEIGHT)
+    for (const speed of [400, 450, 500]) {
+      expect(shellBurstDurationMs(-speed * scale, decel)).toBeCloseTo(shellBurstDurationMs(-speed))
+    }
+  })
+
+  // 縦向きの開花帯: スケール後の解析開花点が、横向きと同じ相対帯
+  // (プレイエリア高さ比で上部〜中部) に入ることを固定する
+  it('portrait burst points fall in the same relative band as landscape', () => {
+    const scale = shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const decel = shellRiseDecelForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const portraitBurstY = (speed: number): number => {
+      const t = shellBurstDurationMs(-speed * scale, decel) / 1000
+      return PORTRAIT_LAUNCH_Y - (speed * scale * t - (decel / 2) * t * t)
+    }
+    // 横向きの相対帯は 169/560 ≈ 0.302 〜 317/560 ≈ 0.566
+    for (const speed of [400, 500]) {
+      const ratio = portraitBurstY(speed) / PORTRAIT_HEIGHT
+      expect(ratio).toBeGreaterThan(0.28)
+      expect(ratio).toBeLessThan(0.58)
+    }
+    expect(portraitBurstY(400)).toBeCloseTo(416.4, 0)
+    expect(portraitBurstY(500)).toBeCloseTo(219.2, 0)
+  })
+})
+
+describe('advanceShell (#37 レビュー nit-1)', () => {
+  const shell = {
+    x: 430,
+    y: SHELL_LAUNCH_Y,
+    vx: 0,
+    vy: -400,
+    riseDecel: SHELL_RISE_DECEL,
+    burstAt: shellBurstDurationMs(-400),
+  }
+
+  it('advances with semi-implicit Euler and does not burst before burstAt', () => {
+    const r = advanceShell(shell, 100, 100)
+    expect(r.vy).toBeCloseTo(-370)
+    expect(r.y).toBeCloseTo(SHELL_LAUNCH_Y - 37)
+    expect(r.burst).toBe(false)
+  })
+
+  it('bursts exactly when the advanced time reaches burstAt', () => {
+    const r = advanceShell(shell, shell.burstAt, 16)
+    expect(r.burst).toBe(true)
+  })
+
+  // 現行挙動の固定: delta が導火時間を大きく超えるフレーム落ちでは、
+  // 玉は解析上の開花点 (y≈317) で止まらず、そのフレームの半陰的
+  // オイラー積分で行き過ぎた位置 (この条件では y=980、下向きに
+  // 転じた後) で開花する。開花位置を burstAt 時点へ巻き戻す補正は
+  // しない (実フレーム刻みでは行き過ぎは数 px のため)
+  it('overshoots the analytic burst point when one frame delta exceeds the fuse duration', () => {
+    const r = advanceShell(shell, 2000, 2000)
+    expect(r.burst).toBe(true)
+    expect(r.vy).toBeCloseTo(200)
+    expect(r.y).toBeCloseTo(980)
+    expect(r.y).toBeGreaterThan(317.17)
   })
 })

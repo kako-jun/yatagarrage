@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Bullet, Enemy } from '../types/GameState'
+import {
+  shellBurstDurationMs,
+  shellRiseDecelForPlayAreaHeight,
+  shellScaleForPlayAreaHeight,
+} from '../types/GameState'
 import { areaCenter } from './areas'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
 import { getActiveLayout, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
@@ -33,7 +38,15 @@ const bullet = (x: number, y: number, vx = 0, vy = 0): Bullet => ({
   data: {},
 })
 
-const enemy = (x: number, y: number, vy: number, vx = 0): Enemy => ({
+// #37 の最小追随: burstAt / riseDecel を持つ玉ファクトリ (spawnGuard.test.ts と同じ流儀)
+const enemy = (
+  x: number,
+  y: number,
+  vy: number,
+  vx = 0,
+  burstAt = Number.MAX_SAFE_INTEGER,
+  riseDecel = 0,
+): Enemy => ({
   id: nextId++,
   x,
   y,
@@ -43,14 +56,29 @@ const enemy = (x: number, y: number, vy: number, vx = 0): Enemy => ({
   alive: true,
   patternId: 1,
   spawnedAt: 0,
-  shootIntervalMs: 1000,
-  nextShootAt: 1500,
+  burstAt,
+  riseDecel,
   spiralAngle: 0,
   rotationAngle: 0,
 })
 
 /** 縦向き中央エリア中心のプレイヤー */
 const player = { x: 242, y: 373.5 }
+
+// 縦向きの実パラメータ (#37 レビュー第 2 巡 nit-2): 本番の
+// GameScene.launchShell は初速・減速をプレイエリア高さ比
+// (shellScaleForPlayAreaHeight) でスケールして enemySpawnOk へ渡す。
+// 縦向き (高さ 747) では倍率 = 747/560 ≈ 1.334 となり、初速は基本速度
+// 400〜500 (GameScene の SHELL_VY0_SPEED_MIN/MAX) のスケール済み
+// ≈ -534〜-667、実効減速は 300 のスケール済み ≈ 400.2 になる。
+// 縦向きの guard 判定はこの実パラメータで固定する (未スケールの
+// -400/-500 や SHELL_RISE_DECEL = 300 を渡すと実機とずれる)
+const PORTRAIT_PLAY_AREA_HEIGHT =
+  PORTRAIT_LAYOUT.playArea.bottom - PORTRAIT_LAYOUT.playArea.top // 747
+const PORTRAIT_RISE_DECEL = shellRiseDecelForPlayAreaHeight(PORTRAIT_PLAY_AREA_HEIGHT) // ≈ 400.2
+/** 基本速度 (横向き初速の絶対値) を縦向きの実効初速へスケールする */
+const portraitVy = (baseSpeed: number): number =>
+  -baseSpeed * shellScaleForPlayAreaHeight(PORTRAIT_PLAY_AREA_HEIGHT)
 
 describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
   it('TC-L-18: 縦向きで弾が無ければ wouldBlanketAllAreas は false、全 9 エリア装填では true', () => {
@@ -87,54 +115,63 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     expect(scores.some(s => s < DANGER_THRESHOLD)).toBe(true)
   })
 
-  it('TC-L-20: 縦向きで敵が居なければ enemySpawnOk はプレイエリア全幅・速度両極で true', () => {
+  it('TC-L-20: 縦向きで玉が居なければ enemySpawnOk はプレイエリア全幅・初速両極 (実効 ≈-534/-667) で true', () => {
     const guard = new SpawnGuard()
     for (let x = PORTRAIT_LAYOUT.playArea.left; x <= PORTRAIT_LAYOUT.playArea.right; x += 37) {
-      for (const vy of [100, 200]) {
-        expect(guard.enemySpawnOk(x, vy, [], PORTRAIT_LAYOUT)).toBe(true)
+      // 初速両極は本番が渡すスケール済み値 (基本速度 400 / 500 × 倍率 ≈ 1.334)
+      for (const vy of [portraitVy(400), portraitVy(500)]) {
+        expect(guard.enemySpawnOk(x, vy, [], 0, PORTRAIT_LAYOUT)).toBe(true)
       }
     }
   })
 
-  it('TC-L-21: 先読み上限 (8200ms) 内で初めて重なる遅い重なりを enemySpawnOk は見逃さない', () => {
-    // 注: ここで使う vy (既存敵 10 / 候補 58) は実ゲームの敵の落下速度
-    // 範囲 (100〜200) の外であり、実プレイでは到達しない。本テストは
-    // 先読みホライズンの境界を固定する特性化テストであり、「先読み
-    // 漏れ」の指摘と誤読しないこと (TC-L-22 も同じ)
-    // 構成: 既存の敵は中央列の下段エリア (600, vy=10) に居て単独寄与は
-    // 1.7 (上限 1.85 未満)。候補 (vy=58) の 1.0 秒投影が下段エリアへ
-    // 初めて届くのは t=7950ms で、旧ホライズン 7000ms では見逃す。
-    // (同列・同速 vy=100 の対は t=0 から重なるため、ホライズンの検証には
-    // 「初めて重なる時刻が遅い」この構成を使う)
+  it('TC-L-21: 縦向きでも同じ列で寄与が重なる位置には打ち上げさせない', () => {
+    // #37 で玉モデルに合わせて書き換え。旧 TC-L-21 / TC-L-22 (落下敵の
+    // 先読みホライズン境界の特性化) と旧 TC-L-23 (下端 +30 除去境界) は
+    // 落下モデルの消滅に伴い削除した (玉は導火時刻で開花して消える)
     const guard = new SpawnGuard()
-    const existing = enemy(242, 600, 10)
-    expect(guard.enemySpawnOk(242, 58, [existing], PORTRAIT_LAYOUT)).toBe(false)
+    // 既存玉・候補とも縦向きの実パラメータ (初速 ≈ -600.3、減速 ≈ 400.2)。
+    // 導火時間は初速/減速の比がスケール不変なので 1320ms
+    // (未スケール -450 / 300 のときと同値)
+    const vy = portraitVy(450)
+    const existing = enemy(
+      242,
+      700,
+      vy,
+      0,
+      shellBurstDurationMs(vy, PORTRAIT_RISE_DECEL),
+      PORTRAIT_RISE_DECEL,
+    )
+    expect(guard.enemySpawnOk(242, vy, [existing], 0, PORTRAIT_LAYOUT)).toBe(false)
     // 対照: 別の列の候補は重ならない
-    expect(guard.enemySpawnOk(100, 58, [existing], PORTRAIT_LAYOUT)).toBe(true)
+    expect(guard.enemySpawnOk(100, vy, [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
-  it('TC-L-22 (特性化): enemySpawnOk の先読み上限境界 — 重なりが 8100/8200ms で始まる候補は false、8250ms で始まる候補は true', () => {
-    // 注: vy=56〜57 の候補と vy=10 の既存敵は実ゲームの敵の落下速度
-    // 範囲 (100〜200) の外で実プレイでは到達しない (TC-L-21 の注記参照)。
-    // 既存の敵 (242, 600, vy=10) の下段エリア寄与 1.7 に対し、候補の
-    // 1.0 秒投影 (+0.3) が初めて届く時刻は候補の vy で決まる:
-    // vy=57 → t=8100ms、vy=56.5 → t=8200ms、vy=56 → t=8250ms (上限外)。
-    // ループ上限 t <= 8200ms (刻み 50ms) の現行挙動を仕様として固定する
+  it('DT-1 縦: 縦向きでも既存玉が先に開花すれば同じ列に打ち上げできる', () => {
     const guard = new SpawnGuard()
-    const existing = enemy(242, 600, 10)
-    expect(guard.enemySpawnOk(242, 57, [existing], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 56.5, [existing], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 56, [existing], PORTRAIT_LAYOUT)).toBe(true)
+    // 既存玉は burstAt = 100ms で、候補が同じ列を上昇して寄与が
+    // 重なる前に開花して消える。初速・減速は縦向きの実パラメータ
+    // (初速 ≈ -600.3、減速 ≈ 400.2) に合わせる
+    const existing = enemy(242, 400, portraitVy(450), 0, 100, PORTRAIT_RISE_DECEL)
+    expect(guard.enemySpawnOk(242, portraitVy(450), [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
-  it('TC-L-23: 画面外除去の境界 (bottom+30) — y=777 の敵は残って重なり y=778 の敵は除去される', () => {
-    // 除去判定は e.y > bottom+30 (縦向きでは 777) の厳密 >。
-    // vy=0 で下端に留まる敵: y=777 は先読み中ずっと残り、候補 (vy=100) が
-    // 下段エリアへ来た時点で寄与が重なって false。y=778 は初回スコア後に
-    // 除去されるため、候補単独の寄与 (最大 1.7) では上限に達せず true
+  it('DT-1 縦: 縦向きでも隣の列の実物理の玉とは部分重なり (接近寄与のみ) で打ち上げできる', () => {
     const guard = new SpawnGuard()
-    expect(guard.enemySpawnOk(242, 100, [enemy(242, 777, 0)], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 100, [enemy(242, 778, 0)], PORTRAIT_LAYOUT)).toBe(true)
+    // 既存玉は縦向きの実パラメータ (初速 ≈ -600.3、減速 ≈ 400.2)。
+    // 導火時間は shellBurstDurationMs(スケール済み初速, 実効減速)
+    // = 1320ms で、初速/減速の比が不変なため未スケール
+    // (-450 / SHELL_RISE_DECEL = 300) の従来値と一致する
+    const vy = portraitVy(450)
+    const existing = enemy(
+      380.7,
+      700,
+      vy,
+      0,
+      shellBurstDurationMs(vy, PORTRAIT_RISE_DECEL),
+      PORTRAIT_RISE_DECEL,
+    )
+    expect(guard.enemySpawnOk(242, vy, [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('TC-L-24: 縦向きでも 3 メソッドは入力を変更せず、freeze 入力で例外を投げない', () => {
@@ -154,7 +191,7 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
 
     guard.wouldBlanketAllAreas(candidate, bullets, enemies, player, 0, PORTRAIT_LAYOUT)
     guard.planFizzle(bullets, enemies, player, 0, FIZZLE_HORIZON_MS, PORTRAIT_LAYOUT)
-    guard.enemySpawnOk(242, 200, enemies, PORTRAIT_LAYOUT)
+    guard.enemySpawnOk(242, 200, enemies, 0, PORTRAIT_LAYOUT)
 
     expect(bullets).toEqual(snapshot.bullets)
     expect(candidate).toEqual(snapshot.candidate)

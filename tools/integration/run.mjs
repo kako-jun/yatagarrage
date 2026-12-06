@@ -128,12 +128,13 @@ async function main() {
       `dangerScores = ${JSON.stringify(snapshot.dangerScores.map(s => Math.round(s * 100) / 100))}`,
     )
 
-    // 6. 敵スポーン配線の疎通: 乱数を固定すると決定論的にスポーンする
+    // 6. 打ち上げ配線の疎通: 乱数を固定すると決定論的に打ち上がる
+    // (#37 で玉モデルに追随: launchShell の消費は vy0 + 候補 x + patternId)
     await driver.setRngSequence(new Array(16).fill(0.5))
     const spawnResult = await driver.spawnEnemyNow()
     check(
-      'spawnEnemyNow が rng 固定でスポーンする (試行 1 回 = 消費 4)',
-      spawnResult.spawned === true && spawnResult.rngCallsUsed === 4,
+      'spawnEnemyNow が rng 固定で打ち上げる (試行 1 回 = 消費 3)',
+      spawnResult.spawned === true && spawnResult.rngCallsUsed === 3,
       JSON.stringify(spawnResult),
     )
 
