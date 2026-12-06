@@ -27,6 +27,14 @@ Application
 
 シーン遷移は `SceneManager.show(key)` 一本で完結。各シーンが自分の Pointer / Keyboard ハンドラを持つ。
 
+### シーン変更通知とフッター連動 (#41)
+
+`SceneManager.onSceneChange(listener)` はシーン変更の汎用通知で、登録解除関数を返す。通知は現在のキーが実際に変わったときだけ発火する (同じシーンへの再表示では購読側の状態も変わらないため発火しない)。`SceneManager` 自体は通知の使い道 (DOM・フッター等) を知らない、というのが設計判断で、表示切替の都合を各シーンへ `show` / `hide` として散らさない。
+
+現在の購読は `main.ts` の 1 件だけ: `sceneManager.onSceneChange(key => syncFooterMeta(key))`。フッターメタ (訪問カウンタとビルド日バージョン、`index.html` の `.footer-meta` 帯) はタイトル画面でのみ表示する (#41)。判定と切替は `src/lib/footer-meta.ts` に切り出してある: `shouldShowFooterMeta(key)` は `'title'` のときだけ true (シーン未選択の `null` でも false)、`syncFooterMeta(key)` は帯そのものの `hidden` だけを切り替える。`#visit-counter` span 自身の `hidden` (カウント取得の成否を表す) には触らないため、プレイ中にカウント取得が解決して span の `hidden` が外れても、帯が隠れていれば画面には漏れず、タイトル画面に戻ったときに表示される。訪問カウンタのカウント自体はシーン遷移と無関係で、従来通り `main.ts` が起動時に `showVisitCounter()` を 1 回呼ぶだけ (意味論は #41 でも不変)。
+
+通知の未定義挙動と初期同期についての注記: 通知は購読者の Set を直接イテレートして行う。購読者が例外を投げた場合の伝播・通知中の登録解除の挙動は未定義である (現在の唯一の購読者 `syncFooterMeta` は例外を投げない)。また、シーン確定後に登録した購読者は次の遷移まで初期同期されない (現行の使い方では全ての `show` より前に登録する)。
+
 ## GameState 契約
 
 `src/types/GameState.ts` の `GameState` は**プレーンなオブジェクト**。PixiJS の表示オブジェクト、DOM ノード、タイマー、関数、クラスインスタンスを入れない。
@@ -113,6 +121,7 @@ Application
 入力は「安全エリアの選択」だけに一本化されている。自機の自由移動と射撃はない。
 
 - **キーボード**: `GameScene` 自身が `window` の `keydown` を聞き、`src/game/areas.ts` の `areaIndexFromKeyCode(code)` で `Digit1`〜`Digit9` / `Numpad1`〜`Numpad9` をエリア表示番号 (テンキー配置) として解釈して `selectArea(index)` を呼ぶ。`Input.attachKeyboard()` (矢印 + Space) は現行の GameScene では使われていない
+- **開始・リトライのキー (#36)**: `TitleScene` / `GameOverScene` もそれぞれ自身が `window` の `keydown` を聞き、`visible` のときだけ `Space` / `Enter` / `NumpadEnter` で開始・リトライする。テンキーの Enter は code が `NumpadEnter` になるため、エリア選択キーと揃えて両コードを受ける (以前は `Enter` のみで、テンキー側の Enter が効かなかった)。`GameOverScene` はさらに `event.repeat` の keydown を受けない: 被弾シネマティックのスキップは「1000 ms 経過後の任意の keydown」で成立し、シーン切替はその後の ticker で非同期に行われるため、スキップに使った keydown 自体は漏れないが、キーを押し続けるとオートリピートの keydown が表示直後に届いて意図せぬ即リトライになる。新鮮な押下でのみリトライさせることでこの漏れを断つ。`TitleScene` の前段にはシネマティックが無いため、この repeat ガードは付けていない
 - **Pointer**: `src/game/Input.ts` の `Input.attachPointer(target, ...)` + `input.onAction(...)` を使う。`Input` 内部ではタップ位置が外周かどうかで action の `type` (`move` / `shoot`) を分けるが、GameScene は `type` を区別せず、タップ座標を `areaFromPoint(action.x, action.y)` でエリアに変換して `selectArea(...)` する。座標は必ず `event.getLocalPosition(target)` でゲーム座標 (アクティブなレイアウトの論理ビュー。横向き 800×600 / 縦向き 450×800) に変換してから使う。`event.global` はレンダラの画面座標 (表示ピクセル) であり、`main.ts` がステージを表示サイズに合わせてスケールしているため、そのまま使うと論理ビューと表示サイズが一致しない画面でタップしたエリアと違うエリアが選ばれる (Issue #16 で修正)
 
 選択されたエリアへはカラスが自動移動する。経路は `areaControl.planPath` が返す目的地中心への直行のみ (#25 ポイント8): 旧実装の L 字経路・中央セル経由候補と移動中の再計画 (`replanTransit` の GameScene 配線) は、斜め移動で直角に迂回する原因であり、移動中無敵のモデルでは安全上の意味も無いため除去した (`replanTransit` / `routeClearance` / `scoreRoute` の純粋関数自体は areaControl に残置し、テストで特性を固定している)。移動中は `areaControl.pickTransitOffset` が、弾が迫ったとき (現在位置・追跡点のクリアランス 96 px 未満) に追跡点へ各軸 ±56 px 以内の横オフセットを付け (評価は現在位置と追跡点の両方、前回オフセットへのヒステリシス付き)、カラスが弾の間を縫うように進む。加えて `areaControl.transitWeaveOffset` が進行方向と直交する正弦波の横揺れ (振幅 18 px・周期 460 ms、ウェイポイント 140 px 手前からフェード) を追跡点へ常時加え、経路が鳥らしく蛇行する (#25)。移動中は被弾判定自体が無いため、この蛇行が弾へ近づいても実リスクは生まれない。移動速度は変えないため到達タイミングへの影響は数 % 以内に収まる。静止中もカラスは `areaControl.hoverSwayOffset` (X ±3 px / Y ±2.5 px) でわずかに揺らぐが、これは `drawCrow` の描画位置にだけ適用され、論理位置とエリア判定には影響しない。到着後はエリア内マイクロ回避に移る (`GameScene.selectArea` / `planPath` / `updatePlayerMovement`)。

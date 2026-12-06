@@ -196,8 +196,12 @@ export function titleSceneLayout(layout: Layout): TitleSceneLayout {
 /**
  * ゲームオーバー画面の配置 (純粋関数、#28 追加ラウンド)。
  * 横向きでは従来の固定座標と完全一致する。縦向きでは縦位置を
- * ビュー高さの比率で伸ばし、'GAME OVER' の字サイズだけビュー幅に
- * 収まるよう落とす。
+ * ビュー高さの比率で伸ばし、'GAME OVER' とヒントの字サイズを
+ * ビュー幅に収まるよう落とす。ヒント文言は #36 で
+ * 「クリック / タップ / Enter / Space で再スタート」に長くなり、
+ * 22px の実測幅 (Noto Sans CJK) は約 464px で縦向きビュー幅 450px を
+ * 超えるため、縦向きでは 20px (実測約 422px、両端に約 14px の余白)
+ * に落とす。横向き (800px) では 22px のまま問題ない。
  */
 export type GameOverSceneLayout = {
   viewWidth: number
@@ -207,6 +211,7 @@ export type GameOverSceneLayout = {
   gameOverFontSize: number
   scoreY: number
   hintY: number
+  hintFontSize: number
 }
 
 export function gameOverSceneLayout(layout: Layout): GameOverSceneLayout {
@@ -220,6 +225,7 @@ export function gameOverSceneLayout(layout: Layout): GameOverSceneLayout {
     gameOverFontSize: layout.id === 'portrait' ? 54 : 72,
     scoreY: Math.round(320 * yScale),
     hintY: Math.round(420 * yScale),
+    hintFontSize: layout.id === 'portrait' ? 20 : 22,
   }
 }
 
