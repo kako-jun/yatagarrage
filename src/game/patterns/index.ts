@@ -11,6 +11,10 @@ export const PATTERN_DESCRIPTIONS: Record<number, string> = Object.fromEntries(
   PATTERNS.map(p => [p.id, p.label])
 )
 
+export const PATTERN_NAMES: Record<number, string> = Object.fromEntries(
+  PATTERNS.map(p => [p.id, p.name])
+)
+
 export const firePattern = (patternId: number, ctx: PatternContext): void => {
   const pattern = PATTERNS.find(p => p.id === patternId)
   if (pattern) {

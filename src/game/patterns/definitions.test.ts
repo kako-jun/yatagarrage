@@ -61,9 +61,9 @@ describe('deterministic patterns spawn count', () => {
     3: 16,
     4: 24,
     5: 32,
-    6: 1,
-    7: 2,
-    8: 3,
+    6: 14,
+    7: 22,
+    8: 27,
     9: 5,
     11: 8,
     12: 8,
@@ -83,8 +83,8 @@ describe('deterministic patterns spawn count', () => {
     29: 1,
     30: 3,
     31: 16,
-    32: 6,
-    33: 6,
+    32: 24,
+    33: 24,
     34: 15,
   }
 

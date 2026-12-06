@@ -113,33 +113,33 @@ describe('ring', () => {
 })
 
 describe('spiral', () => {
-  it('advances spiralAngleRef by 0.2 each call', () => {
-    const { ctx } = makeCtx()
-    spiral(ctx, 2, 100)
-    expect(ctx.spiralAngleRef.value).toBeCloseTo(0.2)
-    spiral(ctx, 2, 100)
-    expect(ctx.spiralAngleRef.value).toBeCloseTo(0.4)
+  // #37: 1 回の呼び出しで腕 × ステップ数分を出し切り、基準角
+  // (spiralAngleRef) は進めない (一発完結化に合わせた最小修正)
+  it('spawns arms * steps bullets in a single call', () => {
+    const { ctx, spawned } = makeCtx()
+    spiral(ctx, 2, 11, 100)
+    expect(spawned).toHaveLength(22)
   })
 
-  it('spawns one bullet per arm', () => {
-    const { ctx, spawned } = makeCtx()
-    spiral(ctx, 3, 100)
-    expect(spawned).toHaveLength(3)
+  it('does not advance spiralAngleRef', () => {
+    const { ctx } = makeCtx()
+    spiral(ctx, 2, 11, 100)
+    expect(ctx.spiralAngleRef.value).toBeCloseTo(0)
   })
 })
 
 describe('rotating', () => {
-  it('advances rotationAngleRef by rotationSpeed', () => {
-    const { ctx } = makeCtx()
-    rotating(ctx, 6, 0.1, 200)
-    expect(ctx.rotationAngleRef.value).toBeCloseTo(0.1)
-    rotating(ctx, 6, -0.05, 200)
-    expect(ctx.rotationAngleRef.value).toBeCloseTo(0.05)
+  // #37: 1 回の呼び出しで count × rings 分を出し切り、基準角
+  // (rotationAngleRef) は進めない (一発完結化に合わせた最小修正)
+  it('spawns count * rings bullets in a single call', () => {
+    const { ctx, spawned } = makeCtx()
+    rotating(ctx, 6, 4, 0.35, 200)
+    expect(spawned).toHaveLength(24)
   })
 
-  it('spawns count bullets', () => {
-    const { ctx, spawned } = makeCtx()
-    rotating(ctx, 6, 0.1, 200)
-    expect(spawned).toHaveLength(6)
+  it('does not advance rotationAngleRef', () => {
+    const { ctx } = makeCtx()
+    rotating(ctx, 6, 4, 0.35, 200)
+    expect(ctx.rotationAngleRef.value).toBeCloseTo(0)
   })
 })
