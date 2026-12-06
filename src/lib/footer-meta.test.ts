@@ -263,8 +263,46 @@ describe('フッター帯と訪問カウンタの合成 (シーン遷移 × 取�
     expect(footerOf(document).hidden).toBe(true)
   })
 
+  it('DT-7 (gameover): gameover 中に取得が解決しても帯は hidden のまま漏れない', async () => {
+    manager.show('title')
+    const d = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(d.promise))
+    const pending = showVisitCounter(document, COUNTER_HOSTNAME)
+    manager.show('gameover')
+    d.resolve(res('42'))
+    await pending
+    expect(footerOf(document).hidden).toBe(true)
+  })
+
+  it('DT-7 (debug): debug 中に取得が解決しても帯は hidden のまま漏れない', async () => {
+    manager.show('title')
+    const d = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(d.promise))
+    const pending = showVisitCounter(document, COUNTER_HOSTNAME)
+    manager.show('debug')
+    d.resolve(res('42'))
+    await pending
+    expect(footerOf(document).hidden).toBe(true)
+  })
+
   it('DT-8: 非 title で取得失敗なら、帯も span も hidden', async () => {
     manager.show('game')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    await showVisitCounter(document, COUNTER_HOSTNAME)
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+  })
+
+  it('DT-8 (gameover): gameover で取得失敗なら、帯も span も hidden', async () => {
+    manager.show('gameover')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    await showVisitCounter(document, COUNTER_HOSTNAME)
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+  })
+
+  it('DT-8 (debug): debug で取得失敗なら、帯も span も hidden', async () => {
+    manager.show('debug')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     await showVisitCounter(document, COUNTER_HOSTNAME)
     expect(footerOf(document).hidden).toBe(true)
@@ -281,8 +319,46 @@ describe('フッター帯と訪問カウンタの合成 (シーン遷移 × 取�
     expect(f).not.toHaveBeenCalled()
   })
 
+  it('DT-9 (gameover): gameover で対象外ホストなら、帯も span も hidden で fetch は 0 回', async () => {
+    manager.show('gameover')
+    const f = vi.fn().mockResolvedValue(res('42'))
+    vi.stubGlobal('fetch', f)
+    await showVisitCounter(document, 'localhost')
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('DT-9 (debug): debug で対象外ホストなら、帯も span も hidden で fetch は 0 回', async () => {
+    manager.show('debug')
+    const f = vi.fn().mockResolvedValue(res('42'))
+    vi.stubGlobal('fetch', f)
+    await showVisitCounter(document, 'localhost')
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+    expect(f).not.toHaveBeenCalled()
+  })
+
   it('DT-10: 非 title で取得が未解決の間は、帯も span も hidden', () => {
     manager.show('game')
+    const d = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(d.promise))
+    void showVisitCounter(document, COUNTER_HOSTNAME)
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+  })
+
+  it('DT-10 (gameover): gameover で取得が未解決の間は、帯も span も hidden', () => {
+    manager.show('gameover')
+    const d = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(d.promise))
+    void showVisitCounter(document, COUNTER_HOSTNAME)
+    expect(footerOf(document).hidden).toBe(true)
+    expect(spanOf(document).hidden).toBe(true)
+  })
+
+  it('DT-10 (debug): debug で取得が未解決の間は、帯も span も hidden', () => {
+    manager.show('debug')
     const d = deferred<Response>()
     vi.stubGlobal('fetch', vi.fn().mockReturnValue(d.promise))
     void showVisitCounter(document, COUNTER_HOSTNAME)
