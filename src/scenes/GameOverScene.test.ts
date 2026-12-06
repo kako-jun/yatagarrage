@@ -128,4 +128,16 @@ describe('GameOverScene keydown (#36)', () => {
     fireKeydown({ code: 'KeyA', key: 'Enter', repeat: false })
     expect(onRestart).not.toHaveBeenCalled()
   })
+
+  it('G-19: visible=false で Space (fresh) を押しても onRestart は呼ばれない', () => {
+    scene.visible = false
+    fireKeydown({ code: 'Space', repeat: false })
+    expect(onRestart).not.toHaveBeenCalled()
+  })
+
+  it('G-20: visible=false で NumpadEnter repeat:true を押しても onRestart は呼ばれない', () => {
+    scene.visible = false
+    fireKeydown({ code: 'NumpadEnter', repeat: true })
+    expect(onRestart).not.toHaveBeenCalled()
+  })
 })
