@@ -100,7 +100,7 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     const guard = new SpawnGuard()
     for (let x = PORTRAIT_LAYOUT.playArea.left; x <= PORTRAIT_LAYOUT.playArea.right; x += 37) {
       for (const vy of [-400, -500]) {
-        expect(guard.enemySpawnOk(x, vy, [], PORTRAIT_LAYOUT)).toBe(true)
+        expect(guard.enemySpawnOk(x, vy, [], 0, PORTRAIT_LAYOUT)).toBe(true)
       }
     }
   })
@@ -111,9 +111,9 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     // 落下モデルの消滅に伴い削除した (玉は導火時刻で開花して消える)
     const guard = new SpawnGuard()
     const existing = enemy(242, 700, -450)
-    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(false)
+    expect(guard.enemySpawnOk(242, -450, [existing], 0, PORTRAIT_LAYOUT)).toBe(false)
     // 対照: 別の列の候補は重ならない
-    expect(guard.enemySpawnOk(100, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
+    expect(guard.enemySpawnOk(100, -450, [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('DT-1 縦: 縦向きでも既存玉が先に開花すれば同じ列に打ち上げできる', () => {
@@ -121,13 +121,13 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     // 既存玉は burstAt = 100ms で、候補が同じ列を上昇して寄与が
     // 重なる前に開花して消える
     const existing = enemy(242, 400, -450, 0, 100)
-    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
+    expect(guard.enemySpawnOk(242, -450, [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('DT-1 縦: 縦向きでも隣の列の実物理の玉とは部分重なり (接近寄与のみ) で打ち上げできる', () => {
     const guard = new SpawnGuard()
     const existing = enemy(380.7, 700, -450, 0, shellBurstDurationMs(-450), SHELL_RISE_DECEL)
-    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
+    expect(guard.enemySpawnOk(242, -450, [existing], 0, PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('TC-L-24: 縦向きでも 3 メソッドは入力を変更せず、freeze 入力で例外を投げない', () => {
@@ -147,7 +147,7 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
 
     guard.wouldBlanketAllAreas(candidate, bullets, enemies, player, 0, PORTRAIT_LAYOUT)
     guard.planFizzle(bullets, enemies, player, 0, FIZZLE_HORIZON_MS, PORTRAIT_LAYOUT)
-    guard.enemySpawnOk(242, 200, enemies, PORTRAIT_LAYOUT)
+    guard.enemySpawnOk(242, 200, enemies, 0, PORTRAIT_LAYOUT)
 
     expect(bullets).toEqual(snapshot.bullets)
     expect(candidate).toEqual(snapshot.candidate)

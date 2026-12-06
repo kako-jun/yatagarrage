@@ -2,8 +2,8 @@ import {
   Bullet,
   Enemy,
   SHELL_LAUNCH_OFFSET_PX,
-  SHELL_RISE_DECEL,
   shellBurstDurationMs,
+  shellRiseDecelForPlayAreaHeight,
   TWO_STAGE_AIM_SPEED,
 } from '../types/GameState'
 import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
@@ -49,7 +49,11 @@ import { getActiveLayout, gravityOrbitRadiusScale, type Layout } from './layout'
  *   玉本体だけの寄与で赤くなるエリアは弾の不発では救えないため、
  *   玉の打ち上げ位置は「玉だけの寄与が上限を超えるエリアが出ない」
  *   位置に限る (玉の上昇は初速と一定減速だけで決まる決定論的な
- *   軌道なのでこの予測は正確)。
+ *   軌道だが、予測は 50ms 刻みの半陰的オイラーによる近似であり、
+ *   実機の可変フレーム刻みとの軌道差が開花時点で数 px 〜約 10px
+ *   出る。ずれは上限側の安全マージン (ENEMY_ONLY_DANGER_LIMIT の
+ *   0.35) と第 1・第 2 層が吸収する設計で、予測自体は「正確」では
+ *   ない。詳細は enemySpawnOk の doc を参照)。
  *
  * 先読みの共通の前提:
  * - プレイヤーは現在位置に静止していると仮定する (ホーミング弾・
@@ -104,17 +108,20 @@ export const FIZZLE_MARGIN = 1.65
  * 玉本体だけの危険度寄与の上限。玉本体はスポーン時ガードでも
  * セーフティネット (弾の不発化) でも制御できないため、玉の打ち上げ
  * 位置の段階で「玉だけでエリアが赤くなる (2 玉の寄与が重なる)」
- * 事態を防ぐ。玉の上昇は初速と一定減速だけで決まる決定論的な軌道で
- * 正確に予測できるので、このチェックは先読みのずれの影響を受けない。
- * 上限 = 危険閾値 − 接近 1 件分 (0.35)。単独の玉の最大寄与は
- * 1.7 (内部 0.8 + 投影 0.3×3) なので単独では必ず打ち上げでき、
- * 2 玉の寄与が重なる場合だけを (合計を正確にシミュレーション
- * して) 弾く。弾の寄与が少し乗っても赤くならない余裕も残す
+ * 事態を防ぐ。玉の軌道自体は初速と一定減速だけで決まるが、この
+ * チェックのシミュレーションは 50ms 刻みの半陰的オイラーによる
+ * 近似であり、実機の可変フレーム刻みで進む実軌道とは開花時点で
+ * 数 px 〜約 10px ずれる (enemySpawnOk の doc 参照)。そのため
+ * 上限 = 危険閾値 − 接近 1 件分 (0.35) とし、この 0.35 の余裕と
+ * エリア単位 (1 セル約 187〜249px) の判定粒度でずれを吸収する。
+ * 単独の玉の最大寄与は 1.7 (内部 0.8 + 投影 0.3×3) なので単独では
+ * 必ず打ち上げでき、2 玉の寄与が重なる場合だけを弾く。弾の寄与が
+ * 少し乗っても赤くならない余裕も残す
  */
 export const ENEMY_ONLY_DANGER_LIMIT = DANGER_THRESHOLD - 0.35
 /** 打ち上げ位置の再抽選回数 (GameScene.launchShell が使う) */
 export const ENEMY_SPAWN_MAX_ATTEMPTS = 8
-/** enemySpawnOk のシミュレーション刻み (ms)。玉の軌道は滑らかな等加速度運動なので、スポーン時ガードのような細かい刻みは不要 */
+/** enemySpawnOk のシミュレーション刻み (ms)。玉の軌道は滑らかな等加速度運動なので、スポーン時ガードのような細かい刻みは不要。その代わり半陰的オイラーの離散化誤差 (開花時点で数 px 〜約 10px) を受け入れる前提の刻みであり、誤差は上限側のマージンが吸収する */
 export const ENEMY_SPAWN_CHECK_STEP_MS = 50
 /**
  * enemySpawnOk の先読み上限 (ms)。玉は導火時間 (初速の最大値でも
@@ -253,18 +260,41 @@ export class SpawnGuard {
    * 上げると、その玉が開花するまでの間に「玉本体だけの危険度寄与」が
    * ENEMY_ONLY_DANGER_LIMIT 以上になるエリアが出るかを、既存の玉の
    * 上昇・開花と合わせてシミュレーションする。true = 打ち上げてよい。
-   * 玉の軌道は初速と一定減速だけで決まるため、この予測は正確 (ずれなし)。
-   * 候補の減速・導火時間は実物と同じ定数 (SHELL_RISE_DECEL /
-   * shellBurstDurationMs) から導く。nowMs は既存の玉の burstAt
-   * (絶対時刻) と候補の導火時刻を同じ時計で比べるための現在時刻。
+   *
+   * 予測の精度について (近似であり「正確」ではない): 玉の軌道自体は
+   * 初速と一定減速だけで決まる決定論的なものだが、このシミュレー
+   * ションは ENEMY_SPAWN_CHECK_STEP_MS (50ms) 刻みの半陰的オイラーで
+   * 進める一方、実機は ticker の可変フレーム刻み (60fps なら約
+   * 16.7ms、120Hz では約 8.3ms) で進む。半陰的オイラーの位置誤差は
+   * おおよそ (減速/2) × 刻み × 経過時間 で、50ms 刻みと実機刻みの
+   * 差により開花時点 (約 1.2〜1.5 秒後) で数 px 〜約 10px の軌道差が
+   * 出る。このずれは、(a) 上限 ENEMY_ONLY_DANGER_LIMIT が危険閾値
+   * から 0.35 (接近 1 件分) 下げてあること、(b) 危険度判定がエリア
+   * 単位 (1 セル約 187〜249px) で 10px 級のずれでは所属エリアが
+   * 境界付近でしか変わらないこと、(c) 万一玉の寄与でエリアが赤く
+   * なっても被弾には RED_GRACE_MS の滞留が必要で、その間に第 1・
+   * 第 2 層 (スポーン時ガード / セーフティネット) が弾側を制御
+   * できること、の 3 点で吸収する設計とする。
+   *
+   * 候補の減速・導火時間は実物と同じ規則 (レイアウトのプレイエリア
+   * 高さから導く実効減速 shellRiseDecelForPlayAreaHeight /
+   * shellBurstDurationMs) から導く。
+   *
+   * nowMs は必須引数: 既存の玉の burstAt (絶対時刻) と候補の導火
+   * 時刻を同じ時計で比べるための現在時刻。デフォルト 0 のままだと
+   * 実時刻とずれた時計で開花タイミングを誤判定する (過去に DT-1 で
+   * 特性化した罠) ため、呼び出し側に明示させる (#37 レビュー should-4)
    */
   enemySpawnOk(
     candidateX: number,
     candidateVy: number,
     enemies: readonly Enemy[],
+    nowMs: number,
     layout: Layout = getActiveLayout(),
-    nowMs = 0,
   ): boolean {
+    const candidateRiseDecel = shellRiseDecelForPlayAreaHeight(
+      layout.playArea.bottom - layout.playArea.top,
+    )
     const simEnemies: SimEnemy[] = enemies.map(e => ({
       x: e.x,
       y: e.y,
@@ -278,8 +308,8 @@ export class SpawnGuard {
       y: layout.playArea.bottom + SHELL_LAUNCH_OFFSET_PX,
       vx: 0,
       vy: candidateVy,
-      riseDecel: SHELL_RISE_DECEL,
-      burstAt: nowMs + shellBurstDurationMs(candidateVy),
+      riseDecel: candidateRiseDecel,
+      burstAt: nowMs + shellBurstDurationMs(candidateVy, candidateRiseDecel),
     })
     const stepMs = ENEMY_SPAWN_CHECK_STEP_MS
     const dt = stepMs / 1000

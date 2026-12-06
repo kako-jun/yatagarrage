@@ -73,12 +73,15 @@ import { FizzleEffectLayer } from '../game/fizzleEffect'
 import { firePattern, PATTERN_COUNT} from '../game/patterns'
 import type { GameSceneTestHook, IntegrationBulletSpec} from '../testing/integrationTestHook'
 import {
+advanceShell,
 Bullet,
 Enemy,
 GameState,
 SHELL_LAUNCH_OFFSET_PX,
-SHELL_RISE_DECEL,
+shellBaseAngle,
 shellBurstDurationMs,
+shellRiseDecelForPlayAreaHeight,
+shellScaleForPlayAreaHeight,
 TWO_STAGE_AIM_SPEED,
 type Vec2,
 } from '../types/GameState'
@@ -100,7 +103,12 @@ export const FIRST_ENEMY_SPAWN_TIME_MAX_MS = 3000
  * 負数 (上向き)。減速 SHELL_RISE_DECEL = 300 px/s²・導火係数 0.88 と
  * 合わせると、導火時間は約 1173〜1467ms、開花点は横向きで
  * y ≈ 169〜317 (打ち上げ Y = 580 基準) に分布する
- * (docs/game-balance.md の打ち上げ玉節に幾何の検証を記載)
+ * (docs/game-balance.md の打ち上げ玉節に幾何の検証を記載)。
+ * これらは横向き (プレイエリア高さ 560px) 基準の値で、実際の
+ * 初速・減速は launchShell がレイアウトのプレイエリア高さ比
+ * (shellScaleForPlayAreaHeight) でスケールする。初速と減速を同じ
+ * 倍率で動かすため導火時間はレイアウトに依らず不変で、開花点の
+ * 相対位置 (高さ比) が両レイアウトで揃う (#37 レビュー question)
  */
 const SHELL_VY0_SPEED_MIN = 400
 const SHELL_VY0_SPEED_MAX = 500
@@ -245,6 +253,11 @@ frozenPhaseMs: number
 /** 長距離移動ボーナス (#25 ポイント7): 選択時に記録し、到達時に評価する */
 private pendingLongMove: PendingLongMove | null = null
 private nextEntityId = 1
+/**
+ * 打ち上げ成功回数の通算インデックス (0 始まり、#37 レビュー should-1)。
+ * 開花時の基準角 (shellBaseAngle) の決定にだけ使う。rng は消費しない
+ */
+private launchCount = 0
 private scheduled: ScheduledCallback[] = []
 /** スポーン抽選用の乱数源。テスト等で決定論化できるよう注入可能にする */
 private rng: () => number
@@ -365,6 +378,7 @@ this.rng() *
 (FIRST_ENEMY_SPAWN_TIME_MAX_MS - FIRST_ENEMY_SPAWN_TIME_MIN_MS)
 this.scheduled = []
 this.nextEntityId = 1
+this.launchCount = 0
 state.selectedArea = areaFromPoint(state.player.x, state.player.y)
 state.path = []
 state.microOffset = { x: 0, y: 0}
@@ -1559,11 +1573,20 @@ this.launchShell()
  *
  * rng の消費順序 (統合フック setRngSequence の決定論再現のため固定し、
  * 無駄な消費を足さない): 1. vy0 (初速) → 2. 候補 x (再抽選のたびに
- * 1 回) → 3. patternId (打ち上げ成功時のみ)
+ * 1 回) → 3. patternId (打ち上げ成功時のみ)。
+ * 開花時の基準角は rng から引かず、打ち上げ回数インデックスから
+ * 決定的に導く (shellBaseAngle) ため、消費順序・消費数は変わらない
  */
 private launchShell(): void {
 if (!this.state) return
-const vy = -(SHELL_VY0_SPEED_MIN + this.rng() * (SHELL_VY0_SPEED_MAX - SHELL_VY0_SPEED_MIN))
+// 初速・減速はプレイエリア高さ比でスケールする (縦向きでも開花点が
+// 相対的に上部〜中部の帯に分布するように。GameState 側の根拠コメント
+// と docs/game-balance.md の幾何検証を参照)
+const playAreaHeight = this.layout.playArea.bottom - this.layout.playArea.top
+const riseDecel = shellRiseDecelForPlayAreaHeight(playAreaHeight)
+const vy =
+-(SHELL_VY0_SPEED_MIN + this.rng() * (SHELL_VY0_SPEED_MAX - SHELL_VY0_SPEED_MIN)) *
+shellScaleForPlayAreaHeight(playAreaHeight)
 // 安全エリア保証 (spawnGuard.enemySpawnOk): 玉本体だけの危険度
 // 寄与が重なってエリアが赤くなる位置には打ち上げない。
 // 位置を最大 ENEMY_SPAWN_MAX_ATTEMPTS 回まで引き直し、すべて
@@ -1574,7 +1597,7 @@ const spawnArea = this.layout.playArea
 const candidateX =
 spawnArea.left + 50 + this.rng() * (spawnArea.right - spawnArea.left - 100)
 if (
-this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout, this.state.elapsedMs)
+this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.state.elapsedMs, this.layout)
 ) {
 x = candidateX
 break
@@ -1593,24 +1616,30 @@ radius: ENEMY_RADIUS,
 alive: true,
 patternId,
 spawnedAt: now,
-burstAt: now + shellBurstDurationMs(vy),
-riseDecel: SHELL_RISE_DECEL,
-spiralAngle: 0,
-rotationAngle: 0,
+burstAt: now + shellBurstDurationMs(vy, riseDecel),
+riseDecel,
+// 開花時の基準角: 玉ごとに打ち上げ回数由来の黄金角ステップで
+// 変わる (shellBaseAngle)。スパイラル/回転パターンが毎回同じ
+// 向きで開花しないためのもので、rng は消費しない (should-1)
+spiralAngle: shellBaseAngle(this.launchCount),
+rotationAngle: shellBaseAngle(this.launchCount),
 }
+this.launchCount++
 this.state.enemies.push(enemy)
 }
 
 private updateEnemies(deltaMs: number): void {
 if (!this.state) return
-const dt = deltaMs / 1000
 const state = this.state
 state.enemies = state.enemies.filter(enemy => {
-// 玉の物理: 一定減速で上昇する (spawnGuard の先読みと同規則)
-enemy.vy += enemy.riseDecel * dt
-enemy.x += enemy.vx * dt
-enemy.y += enemy.vy * dt
-if (state.elapsedMs >= enemy.burstAt) {
+// 玉の物理: 一定減速で上昇する (spawnGuard の先読みと同規則)。
+// 進行は純粋関数 advanceShell に寄せる (大きなフレーム落ちでは
+// 行き過ぎた位置で開花する現行挙動も含め、そちらで固定する)
+const advanced = advanceShell(enemy, state.elapsedMs, deltaMs)
+enemy.vy = advanced.vy
+enemy.x = advanced.x
+enemy.y = advanced.y
+if (advanced.burst) {
 // 開花: パターンを 1 回だけ発射して玉は消える。scheduleDelay の
 // 遅延発射は開花点のスナップショットから出る (burstShell 側の
 // ctx.enemy がこの時点の座標を閉じ込める) ため、そのまま成立する
@@ -1627,8 +1656,10 @@ private burstShell(enemy: Enemy): void {
 if (!this.state) return
 const state = this.state
 const player = state.player
-const spiralRef = { value: enemy.spiralAngle}
-const rotationRef = { value: enemy.rotationAngle}
+// 基準角は開花の入力として渡すだけ: パターン側は ref を進めず、
+// 玉は開花と同時に除去されるため、ref の値を玉へ書き戻す処理は
+// 置かない (旧書き戻しは書き戻し先が即除去される死んだ処理だった。
+// #37 レビュー should-1)
 firePattern(enemy.patternId, {
 enemy: { x: enemy.x, y: enemy.y},
 player: { x: player.x, y: player.y},
@@ -1637,11 +1668,9 @@ now: state.elapsedMs,
 spawn: input => this.spawnEnemyBullet(input),
 scheduleDelay: (delayMs, fn) =>
 this.scheduled.push({ fireAt: state.elapsedMs + delayMs, fn}),
-spiralAngleRef: spiralRef,
-rotationAngleRef: rotationRef,
+spiralAngleRef: { value: enemy.spiralAngle},
+rotationAngleRef: { value: enemy.rotationAngle},
 })
-enemy.spiralAngle = spiralRef.value
-enemy.rotationAngle = rotationRef.value
 }
 
 /**

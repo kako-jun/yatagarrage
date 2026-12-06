@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { areaCenter, areaFromPoint } from '../game/areas'
 import {
+  advanceShell,
   createInitialGameState,
+  SHELL_BASE_ANGLE_STEP_RAD,
   SHELL_BURST_TIME_RATIO,
   SHELL_LAUNCH_OFFSET_PX,
   SHELL_LAUNCH_Y,
   SHELL_RISE_DECEL,
+  shellBaseAngle,
   shellBurstDurationMs,
+  shellRiseDecelForPlayAreaHeight,
+  shellScaleForPlayAreaHeight,
   PLAY_AREA_BOTTOM,
   PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
@@ -189,5 +194,105 @@ describe('shell launch constants (#37)', () => {
     expect(burstY(-500)).toBeCloseTo(169.33, 2)
     expect(burstY(-500)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
     expect(burstY(-500)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+  })
+})
+
+describe('shell base angle (#37 レビュー should-1)', () => {
+  it('shellBaseAngle(0) is 0 and each launch advances by the golden angle', () => {
+    expect(shellBaseAngle(0)).toBe(0)
+    expect(shellBaseAngle(1)).toBeCloseTo(SHELL_BASE_ANGLE_STEP_RAD)
+    expect(SHELL_BASE_ANGLE_STEP_RAD).toBeCloseTo(2.39996, 4)
+  })
+
+  it('consecutive launches all get different base angles (no repetition in 35 launches)', () => {
+    const angles = Array.from({ length: 35 }, (_, i) => shellBaseAngle(i))
+    for (const a of angles) {
+      expect(a).toBeGreaterThanOrEqual(0)
+      expect(a).toBeLessThan(Math.PI * 2)
+    }
+    // 黄金角ステップは無理数比のため、少なくとも 35 玉では実質重ならない
+    for (let i = 0; i < angles.length; i++) {
+      for (let j = i + 1; j < angles.length; j++) {
+        expect(Math.abs(angles[i] - angles[j])).toBeGreaterThan(0.01)
+      }
+    }
+  })
+
+  it('shellBaseAngle is deterministic (same index, same angle, no rng)', () => {
+    expect(shellBaseAngle(7)).toBe(shellBaseAngle(7))
+  })
+})
+
+describe('shell rise scaling by layout (#37 レビュー question)', () => {
+  const PORTRAIT_HEIGHT = 747
+  const PORTRAIT_LAUNCH_Y = PORTRAIT_HEIGHT + SHELL_LAUNCH_OFFSET_PX
+
+  it('scale is 1 for the landscape play area height and >1 for portrait', () => {
+    expect(shellScaleForPlayAreaHeight(PLAY_AREA_BOTTOM - PLAY_AREA_TOP)).toBe(1)
+    expect(shellRiseDecelForPlayAreaHeight(PLAY_AREA_BOTTOM - PLAY_AREA_TOP)).toBe(SHELL_RISE_DECEL)
+    expect(shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)).toBeCloseTo(747 / 560)
+  })
+
+  it('scaling vy0 and decel by the same factor keeps the burst duration unchanged', () => {
+    const scale = shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const decel = shellRiseDecelForPlayAreaHeight(PORTRAIT_HEIGHT)
+    for (const speed of [400, 450, 500]) {
+      expect(shellBurstDurationMs(-speed * scale, decel)).toBeCloseTo(shellBurstDurationMs(-speed))
+    }
+  })
+
+  // 縦向きの開花帯: スケール後の解析開花点が、横向きと同じ相対帯
+  // (プレイエリア高さ比で上部〜中部) に入ることを固定する
+  it('portrait burst points fall in the same relative band as landscape', () => {
+    const scale = shellScaleForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const decel = shellRiseDecelForPlayAreaHeight(PORTRAIT_HEIGHT)
+    const portraitBurstY = (speed: number): number => {
+      const t = shellBurstDurationMs(-speed * scale, decel) / 1000
+      return PORTRAIT_LAUNCH_Y - (speed * scale * t - (decel / 2) * t * t)
+    }
+    // 横向きの相対帯は 169/560 ≈ 0.302 〜 317/560 ≈ 0.566
+    for (const speed of [400, 500]) {
+      const ratio = portraitBurstY(speed) / PORTRAIT_HEIGHT
+      expect(ratio).toBeGreaterThan(0.28)
+      expect(ratio).toBeLessThan(0.58)
+    }
+    expect(portraitBurstY(400)).toBeCloseTo(416.4, 0)
+    expect(portraitBurstY(500)).toBeCloseTo(219.2, 0)
+  })
+})
+
+describe('advanceShell (#37 レビュー nit-1)', () => {
+  const shell = {
+    x: 430,
+    y: SHELL_LAUNCH_Y,
+    vx: 0,
+    vy: -400,
+    riseDecel: SHELL_RISE_DECEL,
+    burstAt: shellBurstDurationMs(-400),
+  }
+
+  it('advances with semi-implicit Euler and does not burst before burstAt', () => {
+    const r = advanceShell(shell, 100, 100)
+    expect(r.vy).toBeCloseTo(-370)
+    expect(r.y).toBeCloseTo(SHELL_LAUNCH_Y - 37)
+    expect(r.burst).toBe(false)
+  })
+
+  it('bursts exactly when the advanced time reaches burstAt', () => {
+    const r = advanceShell(shell, shell.burstAt, 16)
+    expect(r.burst).toBe(true)
+  })
+
+  // 現行挙動の固定: delta が導火時間を大きく超えるフレーム落ちでは、
+  // 玉は解析上の開花点 (y≈317) で止まらず、そのフレームの半陰的
+  // オイラー積分で行き過ぎた位置 (この条件では y=980、下向きに
+  // 転じた後) で開花する。開花位置を burstAt 時点へ巻き戻す補正は
+  // しない (実フレーム刻みでは行き過ぎは数 px のため)
+  it('overshoots the analytic burst point when one frame delta exceeds the fuse duration', () => {
+    const r = advanceShell(shell, 2000, 2000)
+    expect(r.burst).toBe(true)
+    expect(r.vy).toBeCloseTo(200)
+    expect(r.y).toBeCloseTo(980)
+    expect(r.y).toBeGreaterThan(317.17)
   })
 })

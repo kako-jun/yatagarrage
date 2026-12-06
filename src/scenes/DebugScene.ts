@@ -16,7 +16,7 @@ import {
   PatternContext,
   SpawnBulletInput,
 } from '../game/patterns'
-import { Bullet, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
+import { Bullet, shellBaseAngle, VIEW_HEIGHT, VIEW_WIDTH } from '../types/GameState'
 
 const PATTERN_BUTTON_SIZE = 36
 const PATTERN_BUTTON_GAP = 2
@@ -60,6 +60,8 @@ export class DebugScene extends Container {
   private elapsedMs = 0
   private spiralAngle = { value: 0 }
   private rotationAngle = { value: 0 }
+  /** 発射回数の通算インデックス (0 始まり)。基準角を shellBaseAngle で進めるために使う */
+  private fireCount = 0
   private activePatternLabel = '弾幕ボタンを押してプレビュー'
   private gravityEnabled = true
   private toolbarButtons: ToolbarButton[] = []
@@ -86,6 +88,7 @@ export class DebugScene extends Container {
     this.elapsedMs = 0
     this.spiralAngle.value = 0
     this.rotationAngle.value = 0
+    this.fireCount = 0
     this.activePatternLabel = '弾幕ボタンを押してプレビュー'
     this.trailLayer.clear()
     this.entityGraphics.clear()
@@ -267,6 +270,12 @@ export class DebugScene extends Container {
     this.clearBullets()
     const pattern = PATTERNS.find(p => p.id === id)
     if (!pattern) return
+    // 基準角は発射のたびに黄金角ステップで進める (本編の打ち上げ玉と
+    // 同じ規則 shellBaseAngle)。以前は reset で 0 に戻るだけで発射では
+    // 進まず、スパイラル/回転が毎回同じ向きだった (#37 レビュー should-1)
+    this.spiralAngle.value = shellBaseAngle(this.fireCount)
+    this.rotationAngle.value = shellBaseAngle(this.fireCount)
+    this.fireCount++
     // ステータス表示は「Pattern 01: 〈名前〉（〈説明〉）」形式 (#37)
     this.activePatternLabel = `Pattern ${String(id).padStart(2, '0')}: ${name}（${label}）`
     this.updateStatusText()

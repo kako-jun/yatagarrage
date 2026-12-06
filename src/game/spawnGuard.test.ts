@@ -110,8 +110,8 @@ describe('SpawnGuard.planFizzle', () => {
 describe('SpawnGuard.enemySpawnOk', () => {
   it('玉が居なければどの位置でも打ち上げできる (単独の最大寄与 1.7 < 上限)', () => {
     const guard = new SpawnGuard()
-    expect(guard.enemySpawnOk(430, -450, [])).toBe(true)
-    expect(guard.enemySpawnOk(150, -500, [])).toBe(true)
+    expect(guard.enemySpawnOk(430, -450, [], 0)).toBe(true)
+    expect(guard.enemySpawnOk(150, -500, [], 0)).toBe(true)
   })
 
   it('同じ列で寄与が重なる位置には打ち上げさせない', () => {
@@ -119,9 +119,9 @@ describe('SpawnGuard.enemySpawnOk', () => {
     // 既存の玉が下段エリアを上昇中。同じ列へ打ち上げると下段エリアで
     // 寄与が重なり、玉だけで赤くなってしまう
     const existing = enemy(430, 520, -450)
-    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(false)
+    expect(guard.enemySpawnOk(430, -450, [existing], 0)).toBe(false)
     // 別の列なら寄与は重ならない
-    expect(guard.enemySpawnOk(150, -450, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(150, -450, [existing], 0)).toBe(true)
   })
 })
 
@@ -342,7 +342,7 @@ describe('SpawnGuard 純粋性と決定性 (WB-07 / WB-08 / ES-06)', () => {
 
     guard.wouldBlanketAllAreas(candidate, bullets, enemies, player, 0)
     guard.planFizzle(bullets, enemies, player, 0)
-    guard.enemySpawnOk(430, 200, enemies)
+    guard.enemySpawnOk(430, 200, enemies, 0)
 
     expect(bullets).toEqual(snapshot.bullets)
     expect(candidate).toEqual(snapshot.candidate)
@@ -602,7 +602,7 @@ describe('SpawnGuard.enemySpawnOk 追加観点 (ES-02 / ES-03)', () => {
     const guard = new SpawnGuard()
     for (let x = 60; x <= 800; x += 37) {
       for (const vy of [-400, -500]) {
-        expect(guard.enemySpawnOk(x, vy, [])).toBe(true)
+        expect(guard.enemySpawnOk(x, vy, [], 0)).toBe(true)
       }
     }
   })
@@ -610,7 +610,7 @@ describe('SpawnGuard.enemySpawnOk 追加観点 (ES-02 / ES-03)', () => {
   it('ES-03: 同じ列でも既存の玉が開花直前なら候補と寄与が重ならず打ち上げできる', () => {
     const guard = new SpawnGuard()
     const ahead = enemy(430, 300, -450, 100)
-    expect(guard.enemySpawnOk(430, -450, [ahead])).toBe(true)
+    expect(guard.enemySpawnOk(430, -450, [ahead], 0)).toBe(true)
   })
 })
 
@@ -647,13 +647,13 @@ describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
     // 投影が既存玉のエリアへ届く時間帯はあるが、内部寄与同士は重ならず、
     // 合計は上限 1.85 に届かない
     const existing = realShell(430, 150, -450)
-    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(430, -450, [existing], 0)).toBe(true)
   })
 
   it('DT-1: 隣の列を並んで上昇する玉とは接近寄与だけが重なり、合計 < 1.85 で打ち上げできる', () => {
     const guard = new SpawnGuard()
     const existing = realShell(676.7, 520, -450)
-    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(430, -450, [existing], 0)).toBe(true)
   })
 
   it('DT-1: 候補自身の開花が既存玉より先なら、寄与が重なり切る前に開花するので打ち上げできる', () => {
@@ -661,13 +661,13 @@ describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
     // 既存玉は候補より上空で飛行の終盤 (開花は打ち上げから 1320ms)。
     // 候補 vy=-400 の開花は 1173ms で既存玉より先に来る
     const existing = realShell(430, 190, -450)
-    expect(guard.enemySpawnOk(430, -400, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(430, -400, [existing], 0)).toBe(true)
   })
 
   it('DT-1: 3 玉の寄与が同じ列に多重に重なると打ち上げできない', () => {
     const guard = new SpawnGuard()
     const shells = [enemy(430, 520, -450), enemy(430, 430, -450)]
-    expect(guard.enemySpawnOk(430, -450, shells)).toBe(false)
+    expect(guard.enemySpawnOk(430, -450, shells, 0)).toBe(false)
   })
 
   it('DT-1: 期限切れの既存玉 (burstAt が nowMs の前後) も t=0 の寄与として数える (保守側の現行仕様の特性化)', () => {
@@ -678,7 +678,7 @@ describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
     const guard = new SpawnGuard()
     for (const burstAt of [-1, 0, 1]) {
       const expired = enemy(430, 520, -450, burstAt)
-      expect(guard.enemySpawnOk(430, -450, [expired], LANDSCAPE_LAYOUT, 0)).toBe(false)
+      expect(guard.enemySpawnOk(430, -450, [expired], 0, LANDSCAPE_LAYOUT)).toBe(false)
     }
   })
 
@@ -687,25 +687,25 @@ describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
     // 幾何は下の対照と同じ。nowMs = 10000 では既存玉は 100ms 後に
     // 開花して消えるため、候補 (vy=-500) が同じエリアへ入る前に消える
     const existing = enemy(430, 250, -100, 10100)
-    expect(guard.enemySpawnOk(430, -500, [existing], LANDSCAPE_LAYOUT, 10000)).toBe(true)
+    expect(guard.enemySpawnOk(430, -500, [existing], 10000, LANDSCAPE_LAYOUT)).toBe(true)
   })
 
   it('DT-1: 対照: 同じ既存玉でも nowMs = 0 では burstAt が遠未来扱いで残り続け、寄与が重なって打ち上げできない', () => {
     const guard = new SpawnGuard()
     const existing = enemy(430, 250, -100, 10100)
-    expect(guard.enemySpawnOk(430, -500, [existing], LANDSCAPE_LAYOUT, 0)).toBe(false)
+    expect(guard.enemySpawnOk(430, -500, [existing], 0, LANDSCAPE_LAYOUT)).toBe(false)
   })
 
   it('DT-1: 実物理の玉同士が同じ列で重なると打ち上げできない', () => {
     const guard = new SpawnGuard()
     const existing = realShell(430, 520, -450)
-    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(false)
+    expect(guard.enemySpawnOk(430, -450, [existing], 0)).toBe(false)
   })
 
   it('DT-1: 実物理の玉が居ても別の列なら打ち上げできる', () => {
     const guard = new SpawnGuard()
     const existing = realShell(430, 520, -450)
-    expect(guard.enemySpawnOk(150, -450, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(150, -450, [existing], 0)).toBe(true)
   })
 
   it('DT-1: 遅い既存玉には速い候補の寄与が重なって打ち上げできない (追いつき系)', () => {
@@ -713,20 +713,20 @@ describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
     // 既存玉は vy=-100 と遅く自エリアに投影を重ねており (単独で最大
     // 1.7)、速い候補 (vy=-500) の投影が同じエリアへ乗ると上限を超える
     const existing = enemy(430, 350, -100)
-    expect(guard.enemySpawnOk(430, -500, [existing])).toBe(false)
+    expect(guard.enemySpawnOk(430, -500, [existing], 0)).toBe(false)
   })
 
   it('DT-1: 速い既存玉が先行する場合は候補が追いつかず打ち上げできる', () => {
     const guard = new SpawnGuard()
     const existing = enemy(430, 350, -450)
-    expect(guard.enemySpawnOk(430, -500, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(430, -500, [existing], 0)).toBe(true)
   })
 
   it('DT-1: 実物理の玉を渡しても enemySpawnOk は入力を変更しない', () => {
     const guard = new SpawnGuard()
     const shells = [realShell(430, 520, -450, 5000), realShell(150, 300, -400, 5000)]
     const snapshot = JSON.parse(JSON.stringify(shells)) as Enemy[]
-    guard.enemySpawnOk(430, -450, shells, LANDSCAPE_LAYOUT, 5000)
+    guard.enemySpawnOk(430, -450, shells, 5000, LANDSCAPE_LAYOUT)
     expect(shells).toEqual(snapshot)
   })
 })
