@@ -4,7 +4,8 @@
 // INT-22〜33 は #32: 被弾シネマティックの完全凍結 pair と凍結弾決定の配線、
 // INT-34〜35 は #32 のレビュー指摘 M-1 / N-1: シネマティック中の
 // セーフティネットによる凍結弾の除去防止とカラスのトレイル追加停止、
-// INT-N / INT-D / INT-S / INT-L は #33: 開幕タイムラインのランダム化)
+// INT-N / INT-D / INT-S / INT-L は #33: 開幕タイムラインのランダム化、
+// INT-F1〜F3 は #41: フッターメタ帯のシーン連動 (main.ts の実配線))
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -1264,5 +1265,48 @@ export async function runIntegrationCases({ driver, server, check }) {
     'INT-L1 縦向きでも開幕抽選は同じ: portrait で r=0.5 のスポーンは 2500ms (2499ms では敵0)',
     noEnemyAt2499Portrait && snapshot.enemyCount === 1 && snapshot.layoutId === 'portrait',
     `layoutId = ${snapshot.layoutId}, enemyCount at 2500ms = ${snapshot.enemyCount}`,
+  )
+
+  // ---- セッション V: INT-F1〜F3 (#41): フッターメタ帯が main.ts の実配線
+  // (SceneManager.onSceneChange → syncFooterMeta) でタイトル画面でのみ
+  // 表示されること。帯は DOM なので snapshot ではなくページ側で直接読む。
+  // ゲームオーバー到達は INT-28 と同じ経路 (中央エリアの静止弾で本物の
+  // 被弾 → シネマティック通常終了) を使う
+  const footerHidden = () =>
+    driver.page.evaluate(`document.querySelector('.footer-meta')?.hidden ?? null`)
+
+  await driver.open(server.baseUrl)
+  const titleSceneF = await driver.currentScene()
+  const titleFooterHidden = await footerHidden()
+  check(
+    "INT-F1 ロード直後 (タイトル): シーンは title でフッター帯は表示状態 (初期 hidden が show('title') の通知で外れる)",
+    titleSceneF === 'title' && titleFooterHidden === false,
+    `scene = ${titleSceneF}, footerHidden = ${titleFooterHidden}`,
+  )
+
+  await driver.start()
+  const gameSceneF = await driver.currentScene()
+  const gameFooterHidden = await footerHidden()
+  check(
+    'INT-F2 ゲーム開始後: シーンは game でフッター帯は hidden',
+    gameSceneF === 'game' && gameFooterHidden === true,
+    `scene = ${gameSceneF}, footerHidden = ${gameFooterHidden}`,
+  )
+
+  await driver.setInvincible(false)
+  await driver.injectBulletDirect({ x: 430, y: 280, ...STATIC })
+  snapshot = await stepUntilHit()
+  let framesToGameOverF = 0
+  while (!snapshot.gameOver && framesToGameOverF < 400) {
+    await driver.step(25)
+    framesToGameOverF += 25
+    snapshot = await driver.snapshot()
+  }
+  const gameoverSceneF = await driver.currentScene()
+  const gameoverFooterHidden = await footerHidden()
+  check(
+    'INT-F3 ゲームオーバー到達後: シーンは gameover でフッター帯は hidden',
+    snapshot.gameOver && gameoverSceneF === 'gameover' && gameoverFooterHidden === true,
+    `gameOver = ${snapshot.gameOver}, scene = ${gameoverSceneF}, footerHidden = ${gameoverFooterHidden}`,
   )
 }
