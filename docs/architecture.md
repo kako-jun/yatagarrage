@@ -27,6 +27,12 @@ Application
 
 シーン遷移は `SceneManager.show(key)` 一本で完結。各シーンが自分の Pointer / Keyboard ハンドラを持つ。
 
+### シーン変更通知とフッター連動 (#41)
+
+`SceneManager.onSceneChange(listener)` はシーン変更の汎用通知で、登録解除関数を返す。通知は現在のキーが実際に変わったときだけ発火する (同じシーンへの再表示では購読側の状態も変わらないため発火しない)。`SceneManager` 自体は通知の使い道 (DOM・フッター等) を知らない、というのが設計判断で、表示切替の都合を各シーンへ `show` / `hide` として散らさない。
+
+現在の購読は `main.ts` の 1 件だけ: `sceneManager.onSceneChange(key => syncFooterMeta(key))`。フッターメタ (訪問カウンタとビルド日バージョン、`index.html` の `.footer-meta` 帯) はタイトル画面でのみ表示する (#41)。判定と切替は `src/lib/footer-meta.ts` に切り出してある: `shouldShowFooterMeta(key)` は `'title'` のときだけ true (シーン未選択の `null` でも false)、`syncFooterMeta(key)` は帯そのものの `hidden` だけを切り替える。`#visit-counter` span 自身の `hidden` (カウント取得の成否を表す) には触らないため、プレイ中にカウント取得が解決して span の `hidden` が外れても、帯が隠れていれば画面には漏れず、タイトル画面に戻ったときに表示される。訪問カウンタのカウント自体はシーン遷移と無関係で、従来通り `main.ts` が起動時に `showVisitCounter()` を 1 回呼ぶだけ (意味論は #41 でも不変)。
+
 ## GameState 契約
 
 `src/types/GameState.ts` の `GameState` は**プレーンなオブジェクト**。PixiJS の表示オブジェクト、DOM ノード、タイマー、関数、クラスインスタンスを入れない。

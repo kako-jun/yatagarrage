@@ -17,7 +17,7 @@ PixiJS 8 + Vite + TypeScript で作るブラウザゲーム。
 - **Vite 6** — 開発サーバ + 本番ビルド
 - **TypeScript 5** — strict
 - **ESLint 9 / Prettier 3** — 品質管理
-- **Vitest 2** — 551 件のユニットテスト (26 ファイル: `patterns/`, `GravityField`, `Input`, `GameState`, `GameScene`, `areas`, `areaControl`, `danger`, `spawnGuard`, `bulletBehaviors`, `bulletVisual`, `fizzleEffect`, `collision`, `inkMeasure`, `layout`, `layoutPortrait`, `spawnGuardPortrait`, `hitPresentation`, `hitCinematicPortrait`, `gravityPortrait`, `PixelFireworkLayer`, `Trail`, `lib/visit-counter`)
+- **Vitest 2** — 636 件のユニットテスト (30 ファイル: `patterns/`, `GravityField`, `Input`, `GameState`, `GameScene`, `TitleScene`, `GameOverScene`, `SceneManager`, `areas`, `areaControl`, `danger`, `spawnGuard`, `bulletBehaviors`, `bulletVisual`, `fizzleEffect`, `collision`, `inkMeasure`, `layout`, `layoutPortrait`, `spawnGuardPortrait`, `hitPresentation`, `hitCinematicPortrait`, `hitSound`, `gravityPortrait`, `PixelFireworkLayer`, `Trail`, `newsCaption`, `lib/visit-counter`, `lib/footer-meta`)
 
 ## ディレクトリ構成
 
@@ -26,7 +26,8 @@ src/
 ├── main.ts                 # PixiJS Application bootstrap + Scene wiring
 ├── constants/colors.ts     # カラーパレット
 ├── types/GameState.ts      # GameState 型 + createInitialGameState
-├── scenes/                 # Title / Game / GameOver / Debug + SceneManager
+├── lib/                    # visit-counter (訪問カウンタ) / footer-meta (フッター帯の表示切替、タイトル画面のみ)
+├── scenes/                 # Title / Game / GameOver / Debug + SceneManager (onSceneChange 通知)
 ├── assets/                 # 生成した航空写真プレート等の画像素材
 └── game/                   # GravityField / Input / Trail / patterns/
                             # layout (レイアウト幾何: 向きごとの論理ビューとプレイエリア) / areas (9エリア幾何) / danger (危険度算出) / spawnGuard (安全エリア保証) / AerialBackground (背景プレート)
