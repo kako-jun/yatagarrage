@@ -43,7 +43,9 @@ export class TitleScene extends Container {
 
     window.addEventListener('keydown', event => {
       if (!this.visible) return
-      if (event.code === 'Space' || event.code === 'Enter') {
+      // テンキーの Enter は code が 'NumpadEnter' になる。エリア選択キー
+      // (Digit/Numpad 両対応) と同じく両コードを受ける (#36)
+      if (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter') {
         event.preventDefault()
         this.onStart()
       }

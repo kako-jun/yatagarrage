@@ -22,7 +22,15 @@ export class GameOverScene extends Container {
 
     window.addEventListener('keydown', event => {
       if (!this.visible) return
-      if (event.code === 'Space' || event.code === 'Enter') {
+      // 新鮮な押下でのみリトライする (#36): 被弾シネマティックのスキップは
+      // 「1000ms 経過後の任意の keydown」で成立し、シーン切替はその後の
+      // ticker で非同期に行われる。スキップに使ったキーを押し続けると
+      // オートリピートの keydown が表示直後のこの画面に届き、意図せぬ
+      // 即リトライになるため、repeat の keydown は受けない
+      if (event.repeat) return
+      // テンキーの Enter は code が 'NumpadEnter' になる。エリア選択キー
+      // (Digit/Numpad 両対応) と同じく両コードを受ける (#36)
+      if (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter') {
         event.preventDefault()
         onRestart()
       }
@@ -83,7 +91,7 @@ export class GameOverScene extends Container {
     this.content.addChild(this.scoreText)
 
     const hint = new Text({
-      text: 'クリック / タップで再スタート',
+      text: 'クリック / Enter で再スタート',
       style: { fontFamily: 'sans-serif', fontSize: 22, fill: 0xcccccc },
     })
     hint.anchor.set(0.5)
