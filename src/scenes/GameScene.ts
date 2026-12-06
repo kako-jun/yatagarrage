@@ -1612,7 +1612,7 @@ enemy.x += enemy.vx * dt
 enemy.y += enemy.vy * dt
 if (state.elapsedMs >= enemy.burstAt) {
 // 開花: パターンを 1 回だけ発射して玉は消える。scheduleDelay の
-// 遅延発射は開花点のスナップショットから出る (enemyShoot 側の
+// 遅延発射は開花点のスナップショットから出る (burstShell 側の
 // ctx.enemy がこの時点の座標を閉じ込める) ため、そのまま成立する
 this.burstShell(enemy)
 this.trailLayer.remove(enemy.id)
