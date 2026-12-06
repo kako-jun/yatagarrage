@@ -6,6 +6,7 @@ import { GameOverScene } from './scenes/GameOverScene'
 import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
 import { showVisitCounter } from './lib/visit-counter'
+import { syncFooterMeta } from './lib/footer-meta'
 import type { IntegrationTestHook } from './testing/integrationTestHook'
 import { createInitialGameState } from './types/GameState'
 import {
@@ -87,6 +88,11 @@ async function bootstrap(): Promise<void> {
 
   const sceneManager = new SceneManager()
   sceneManagerRef = sceneManager
+  // フッターメタ (訪問カウンタ・ビルド日) はタイトル画面でのみ表示する
+  // (#41)。表示切替はシーン変更通知の単一の仕組みに寄せ、各シーンへは
+  // show/hide を散らさない。初期表示の show('title') でも通知が発火し、
+  // フッターは表示状態になる
+  sceneManager.onSceneChange(key => syncFooterMeta(key))
   app.stage.addChild(sceneManager.world)
 
   const gameScene = new GameScene()
