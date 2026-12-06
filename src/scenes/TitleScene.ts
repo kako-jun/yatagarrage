@@ -156,7 +156,7 @@ export class TitleScene extends Container {
     this.content.addChild(instructions)
 
     const start = new Text({
-      text: 'クリック / Enter で開始',
+      text: 'クリック / タップ / Enter / Space で開始',
       style: {
         fontFamily: 'sans-serif',
         fontSize: 24,

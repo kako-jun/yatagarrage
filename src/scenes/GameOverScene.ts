@@ -91,7 +91,7 @@ export class GameOverScene extends Container {
     this.content.addChild(this.scoreText)
 
     const hint = new Text({
-      text: 'クリック / Enter で再スタート',
+      text: 'クリック / タップ / Enter / Space で再スタート',
       style: { fontFamily: 'sans-serif', fontSize: 22, fill: 0xcccccc },
     })
     hint.anchor.set(0.5)
