@@ -1795,11 +1795,11 @@ crowG.clear()
 if (player.alive || this.hitCinematic !== null) {
 this.drawCrow(crowG, phaseMs)
 }
-// 花火の殻・敵弾はドット化レイヤー内の Graphics へ描く (#32)
+// 打ち上げ玉・敵弾はドット化レイヤー内の Graphics へ描く (#32)
 const g = this.fireworkGraphics
 g.clear()
 for (const enemy of state.enemies) {
-this.drawFireworkShell(g, enemy, state.elapsedMs)
+this.drawRisingShell(g, enemy, state.elapsedMs)
 }
 for (const bullet of state.enemyBullets) {
 // v9: 弾は「花火の火花」として描く (濃いコア = 判定相当の見せ方、周りは装飾)
@@ -1901,22 +1901,37 @@ g.circle(cx, cy - 8, 6.5).stroke({ width: 1.6, color: 0xdffcff, alpha: 0.9 * bli
 g.circle(cx, cy + 1, 3).fill({ color: 0xffffff, alpha: blink})
 }
 
-/** 花火玉: 光晕 + 回転する星形の導火 + 芯 */
-private drawFireworkShell(g: Graphics, enemy: Enemy, elapsedMs: number): void {
-const rot = elapsedMs * 0.003 + enemy.id * 1.7
-g.circle(enemy.x, enemy.y, enemy.radius * 1.9).fill({ color: COLORS.enemy, alpha: 0.13})
-for (let s = 0; s < 8; s++) {
-const a = rot + (s * Math.PI) / 4
-const x2 = enemy.x + Math.cos(a) * enemy.radius * 1.25
-const y2 = enemy.y + Math.sin(a) * enemy.radius * 1.25
-g.moveTo(enemy.x, enemy.y).lineTo(x2, y2).stroke({
+/**
+ * 打ち上げ玉 (#37): 明るい芯 + 下向きの火花の尾 + ちらつき。
+ * ドット化レイヤー (PixelFireworkLayer) 内の Graphics へ描くため、
+ * 開花した星 (敵弾) と同じドット粒度で表示される。尾は上昇方向と
+ * 逆 (下向き) に伸ばし、玉ごとの位相で長さと明滅が揺れる。
+ * ちらつきは elapsedMs と玉 id だけで決まる決定論的な位相にする
+ */
+private drawRisingShell(g: Graphics, enemy: Enemy, elapsedMs: number): void {
+const phase = enemy.id * 1.7
+const flicker = 0.75 + 0.25 * Math.sin(elapsedMs * 0.045 + phase)
+// 光晕
+g.circle(enemy.x, enemy.y, enemy.radius * 1.9).fill({ color: COLORS.enemy, alpha: 0.13 * flicker})
+// 下向きの火花の尾: 玉の真下から放射状に短い火花を 5 本、
+// 位相で長さを変えながら落とす
+for (let s = 0; s < 5; s++) {
+const spread = (s - 2) * 0.22
+const tailLen =
+enemy.radius * (1.1 + 0.5 * Math.sin(elapsedMs * 0.03 + phase + s * 1.3))
+const x2 = enemy.x + Math.sin(spread) * tailLen
+const y2 = enemy.y + Math.cos(spread) * tailLen
+g.moveTo(enemy.x, enemy.y + enemy.radius * 0.4).lineTo(x2, y2).stroke({
 width: 2,
-color: 0xff8855,
-alpha: 0.8,
+color: 0xffaa33,
+alpha: 0.55 * flicker,
 })
+// 尾の先の火花 (点)
+g.circle(x2, y2, 1.8).fill({ color: 0xffd166, alpha: 0.8 * flicker})
 }
-g.circle(enemy.x, enemy.y, enemy.radius * 0.62).fill({ color: COLORS.enemy})
-g.circle(enemy.x, enemy.y, enemy.radius * 0.3).fill({ color: 0xffd166})
+// 明るい芯 (外周の玉体 + 白熱した中心)
+g.circle(enemy.x, enemy.y, enemy.radius * 0.62).fill({ color: COLORS.enemy, alpha: flicker})
+g.circle(enemy.x, enemy.y, enemy.radius * 0.3).fill({ color: 0xfff3c4, alpha: flicker})
 }
 
 }

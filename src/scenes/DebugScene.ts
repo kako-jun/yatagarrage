@@ -118,7 +118,7 @@ export class DebugScene extends Container {
       const row = Math.floor(i / PATTERN_BUTTONS_PER_ROW)
       const x = TOOLBAR_PADDING + col * (PATTERN_BUTTON_SIZE + PATTERN_BUTTON_GAP)
       const y = TOOLBAR_PADDING + row * (PATTERN_BUTTON_SIZE + PATTERN_BUTTON_GAP)
-      this.addPatternButton(pattern.id, pattern.label, x, y)
+      this.addPatternButton(pattern.id, pattern.name, pattern.label, x, y)
     }
 
     // Row 4 (bottom): toolbar buttons
@@ -159,7 +159,7 @@ export class DebugScene extends Container {
     this.toolbar.addChild(this.statusText)
   }
 
-  private addPatternButton(id: number, label: string, x: number, y: number): void {
+  private addPatternButton(id: number, name: string, label: string, x: number, y: number): void {
     const container = new Container()
     container.x = x
     container.y = y
@@ -186,7 +186,7 @@ export class DebugScene extends Container {
     container.addChild(text)
     container.on('pointerdown', (event: FederatedPointerEvent) => {
       event.stopPropagation()
-      this.firePattern(id, label)
+      this.firePattern(id, name, label)
     })
 
     this.toolbar.addChild(container)
@@ -263,11 +263,12 @@ export class DebugScene extends Container {
     this.originPoint = { x: local.x, y: local.y }
   }
 
-  private firePattern(id: number, label: string): void {
+  private firePattern(id: number, name: string, label: string): void {
     this.clearBullets()
     const pattern = PATTERNS.find(p => p.id === id)
     if (!pattern) return
-    this.activePatternLabel = `Pattern ${String(id).padStart(2, '0')}: ${label}`
+    // ステータス表示は「Pattern 01: 〈名前〉（〈説明〉）」形式 (#37)
+    this.activePatternLabel = `Pattern ${String(id).padStart(2, '0')}: ${name}（${label}）`
     this.updateStatusText()
 
     // Place a virtual "player" below the origin so direction-aimed patterns
