@@ -92,7 +92,7 @@ export class GameOverScene extends Container {
 
     const hint = new Text({
       text: 'クリック / タップ / Enter / Space で再スタート',
-      style: { fontFamily: 'sans-serif', fontSize: 22, fill: 0xcccccc },
+      style: { fontFamily: 'sans-serif', fontSize: geo.hintFontSize, fill: 0xcccccc },
     })
     hint.anchor.set(0.5)
     hint.x = geo.centerX
