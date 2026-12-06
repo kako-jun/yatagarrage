@@ -12,7 +12,7 @@ const buildFooter = (
   doc: Document,
   opts: { footerHidden?: boolean; spanHidden?: boolean; version?: string } = {}
 ): void => {
-  const footerHidden = opts.footerHidden ?? false
+  const footerHidden = opts.footerHidden ?? true
   const spanHidden = opts.spanHidden ?? true
   const version = opts.version ?? 'v2026-12-06'
   doc.body.innerHTML =
@@ -153,7 +153,7 @@ describe('フッター帯と訪問カウンタの合成 (シーン遷移 × 取�
   let manager: SceneManager
 
   beforeEach(() => {
-    buildFooter(document, { footerHidden: false, spanHidden: true })
+    buildFooter(document, { spanHidden: true })
     manager = new SceneManager()
     // main.ts と同じ配線: シーン変更通知で帯だけを切り替える
     manager.onSceneChange(key => syncFooterMeta(key, document))
