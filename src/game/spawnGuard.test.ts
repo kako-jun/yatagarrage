@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Bullet, Enemy } from '../types/GameState'
+import { SHELL_RISE_DECEL, shellBurstDurationMs } from '../types/GameState'
 import { areaCenter, areaRect } from './areas'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
+import { LANDSCAPE_LAYOUT } from './layout'
 import { FIZZLE_MARGIN, SpawnGuard } from './spawnGuard'
 
 let nextId = 1
@@ -22,8 +24,12 @@ const bullet = (x: number, y: number, vx = 0, vy = 0): Bullet => ({
 })
 
 // #37 の最小追随: 旧 shootIntervalMs / nextShootAt を burstAt / riseDecel に
-// 置き換えたファクトリ。デフォルトでは減速 0・開花はるか未来とし、
-// 従来テストが前提にした「等速直線で動き続ける敵本体」の配置を保つ
+// 置き換えたファクトリ。デフォルト (burstAt = Number.MAX_SAFE_INTEGER・
+// riseDecel = 0) は「先読み期間内に開花しない玉」であり、従来テストが
+// 前提にした「等速直線で動き続ける敵本体」の配置を保つための既定である
+// ことを明示する。実物理の玉 (riseDecel = SHELL_RISE_DECEL、
+// burstAt = now + shellBurstDurationMs(vy)) の代表ケースは
+// 「玉モデル追加観点 (DT-1)」の describe で別途担保する
 const enemy = (
   x: number,
   y: number,
@@ -288,11 +294,14 @@ describe('SpawnGuard.wouldBlanketAllAreas 弾ビヘイビアの先読み再現 (
     expect(guard.wouldBlanketAllAreas(entering, loadedAreas([8], 1, now), [], player, now)).toBe(true)
   })
 
-  it('WB-12: 敵本体が落下して最後のエリアへ入る寄与 (内部 0.8 + 投影) でも true', () => {
+  it('WB-12: 玉が上昇して最後のエリアへ入る寄与 (内部 0.8 + 投影) でも true', () => {
+    // #37 テスト追随: 旧 WB-12 の落下敵 (vy=+200) は玉モデルでは到達不能
+    // (玉は必ず上昇する) ため、打ち上げ位置から上昇して最後のエリアへ
+    // 入る実玉に置き換える
     const guard = new SpawnGuard()
-    const falling = enemy(676.7, 100, 200)
+    const rising = enemy(676.7, 580, -200)
     const candidate = richBullet(183.3, 93.3, 0, 0, {}, now)
-    expect(guard.wouldBlanketAllAreas(candidate, loadedAreas([8], 1, now), [falling], player, now)).toBe(true)
+    expect(guard.wouldBlanketAllAreas(candidate, loadedAreas([8], 1, now), [rising], player, now)).toBe(true)
   })
 
   it('WB-13: 重力影響下の弾でも大きな nowMs で例外なく決定的に同じ結果を返す', () => {
@@ -619,5 +628,154 @@ describe('REG-02: 疎な状態では代表的な候補弾はガードに拒否�
     for (const candidate of candidates) {
       expect(guard.wouldBlanketAllAreas(candidate, sparse, enemies, player, 0)).toBe(false)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 玉モデル追加観点 (DT-1: enemySpawnOk のデシジョンテーブル追随、#37)
+//
+// 実物理の玉は riseDecel = SHELL_RISE_DECEL (300)、
+// burstAt = 打ち上げ時刻 + shellBurstDurationMs(vy) で作る。既存玉の
+// burstAt は絶対時刻で、enemySpawnOk の nowMs と同じ時計で比べられる
+describe('SpawnGuard.enemySpawnOk 玉モデル追加観点 (DT-1)', () => {
+  const realShell = (x: number, y: number, vy: number, nowMs = 0): Enemy =>
+    enemy(x, y, vy, nowMs + shellBurstDurationMs(vy), SHELL_RISE_DECEL)
+
+  it('DT-1: 同じ列でも寄与の重なりが投影のみ (部分重なり) で合計 < 1.85 なら打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    // 既存玉は上空 (エリア 1) を上昇中で実物理の開花時刻を持つ。候補の
+    // 投影が既存玉のエリアへ届く時間帯はあるが、内部寄与同士は重ならず、
+    // 合計は上限 1.85 に届かない
+    const existing = realShell(430, 150, -450)
+    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(true)
+  })
+
+  it('DT-1: 隣の列を並んで上昇する玉とは接近寄与だけが重なり、合計 < 1.85 で打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    const existing = realShell(676.7, 520, -450)
+    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(true)
+  })
+
+  it('DT-1: 候補自身の開花が既存玉より先なら、寄与が重なり切る前に開花するので打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    // 既存玉は候補より上空で飛行の終盤 (開花は打ち上げから 1320ms)。
+    // 候補 vy=-400 の開花は 1173ms で既存玉より先に来る
+    const existing = realShell(430, 190, -450)
+    expect(guard.enemySpawnOk(430, -400, [existing])).toBe(true)
+  })
+
+  it('DT-1: 3 玉の寄与が同じ列に多重に重なると打ち上げできない', () => {
+    const guard = new SpawnGuard()
+    const shells = [enemy(430, 520, -450), enemy(430, 430, -450)]
+    expect(guard.enemySpawnOk(430, -450, shells)).toBe(false)
+  })
+
+  it('DT-1: 期限切れの既存玉 (burstAt が nowMs の前後) も t=0 の寄与として数える (保守側の現行仕様の特性化)', () => {
+    // 司令塔判断 (#37): 実プレイでは updateEnemies が先に開花させるため
+    // 期限切れの玉が enemySpawnOk に渡ることはないが、渡った場合は
+    // 除去が最初のステップ後になるため、t=0 のスコアには寄与する。
+    // その保守側の挙動を仕様として固定する (実装は変えない)
+    const guard = new SpawnGuard()
+    for (const burstAt of [-1, 0, 1]) {
+      const expired = enemy(430, 520, -450, burstAt)
+      expect(guard.enemySpawnOk(430, -450, [expired], LANDSCAPE_LAYOUT, 0)).toBe(false)
+    }
+  })
+
+  it('DT-1: nowMs は絶対時刻として効く: burstAt = nowMs + 100 の既存玉は重なりが始まる前に開花するので打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    // 幾何は下の対照と同じ。nowMs = 10000 では既存玉は 100ms 後に
+    // 開花して消えるため、候補 (vy=-500) が同じエリアへ入る前に消える
+    const existing = enemy(430, 250, -100, 10100)
+    expect(guard.enemySpawnOk(430, -500, [existing], LANDSCAPE_LAYOUT, 10000)).toBe(true)
+  })
+
+  it('DT-1: 対照: 同じ既存玉でも nowMs = 0 では burstAt が遠未来扱いで残り続け、寄与が重なって打ち上げできない', () => {
+    const guard = new SpawnGuard()
+    const existing = enemy(430, 250, -100, 10100)
+    expect(guard.enemySpawnOk(430, -500, [existing], LANDSCAPE_LAYOUT, 0)).toBe(false)
+  })
+
+  it('DT-1: 実物理の玉同士が同じ列で重なると打ち上げできない', () => {
+    const guard = new SpawnGuard()
+    const existing = realShell(430, 520, -450)
+    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(false)
+  })
+
+  it('DT-1: 実物理の玉が居ても別の列なら打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    const existing = realShell(430, 520, -450)
+    expect(guard.enemySpawnOk(150, -450, [existing])).toBe(true)
+  })
+
+  it('DT-1: 遅い既存玉には速い候補の寄与が重なって打ち上げできない (追いつき系)', () => {
+    const guard = new SpawnGuard()
+    // 既存玉は vy=-100 と遅く自エリアに投影を重ねており (単独で最大
+    // 1.7)、速い候補 (vy=-500) の投影が同じエリアへ乗ると上限を超える
+    const existing = enemy(430, 350, -100)
+    expect(guard.enemySpawnOk(430, -500, [existing])).toBe(false)
+  })
+
+  it('DT-1: 速い既存玉が先行する場合は候補が追いつかず打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    const existing = enemy(430, 350, -450)
+    expect(guard.enemySpawnOk(430, -500, [existing])).toBe(true)
+  })
+
+  it('DT-1: 実物理の玉を渡しても enemySpawnOk は入力を変更しない', () => {
+    const guard = new SpawnGuard()
+    const shells = [realShell(430, 520, -450, 5000), realShell(150, 300, -400, 5000)]
+    const snapshot = JSON.parse(JSON.stringify(shells)) as Enemy[]
+    guard.enemySpawnOk(430, -450, shells, LANDSCAPE_LAYOUT, 5000)
+    expect(shells).toEqual(snapshot)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 先読みと開花 (DT-4、#37): 先読みシミュレーションの中の玉は burstAt で
+// 消え、それ以降は寄与ゼロになる。開花で出るはずの弾は先読みに含めない
+// (開花弾は改めてスポーン時ガードを通る、という設計前提の特性化)
+describe('SpawnGuard 先読みと開花 (DT-4)', () => {
+  // 配置: エリア 0 と 8 以外は静止弾で装填し、エリア 8 はプレイエリア
+  // 下から上昇してくる玉が、エリア 0 はもう 1 発の玉の投影が覆う。
+  // 両方の玉が残れば先読み期間内にブランケットが完成するが、エリア 8 の
+  // 玉が +300ms で開花すると、その後の寄与が消えて完成しない
+  const shells = (burstAt8: number): Enemy[] => [
+    enemy(676.7, 700, -300, burstAt8),
+    enemy(183.3, 700, -300),
+  ]
+
+  it('DT-4: 玉が残り続ければブランケットが完成するので wouldBlanketAllAreas は true', () => {
+    const guard = new SpawnGuard()
+    const now = GRAVITY_PHASE_MS
+    const candidate = richBullet(430, 93.3, 0, 0, {}, now)
+    expect(
+      guard.wouldBlanketAllAreas(candidate, loadedAreas([0, 8], 1, now), shells(Number.MAX_SAFE_INTEGER), player, now),
+    ).toBe(true)
+  })
+
+  it('DT-4: エリア 8 の玉が先読み期間内に開花すると、開花後の寄与ゼロでブランケットが崩れ false', () => {
+    const guard = new SpawnGuard()
+    const now = GRAVITY_PHASE_MS
+    const candidate = richBullet(430, 93.3, 0, 0, {}, now)
+    expect(
+      guard.wouldBlanketAllAreas(candidate, loadedAreas([0, 8], 1, now), shells(now + 300), player, now),
+    ).toBe(false)
+  })
+
+  it('DT-4: 玉が残り続ければ planFizzle は救済弾を返す', () => {
+    const guard = new SpawnGuard()
+    const now = GRAVITY_PHASE_MS
+    expect(
+      guard.planFizzle(loadedAreas([0, 8], 1, now), shells(Number.MAX_SAFE_INTEGER), player, now),
+    ).not.toBeNull()
+  })
+
+  it('DT-4: エリア 8 の玉が先読み期間内に開花すると詰みが成立せず planFizzle は null', () => {
+    const guard = new SpawnGuard()
+    const now = GRAVITY_PHASE_MS
+    expect(
+      guard.planFizzle(loadedAreas([0, 8], 1, now), shells(now + 300), player, now),
+    ).toBeNull()
   })
 })

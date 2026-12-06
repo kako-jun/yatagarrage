@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { areaCenter, areaFromPoint } from '../game/areas'
 import {
   createInitialGameState,
+  SHELL_BURST_TIME_RATIO,
   SHELL_LAUNCH_OFFSET_PX,
   SHELL_LAUNCH_Y,
   SHELL_RISE_DECEL,
@@ -10,6 +11,7 @@ import {
   PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
   PLAY_AREA_RIGHT,
+  PLAY_AREA_TOP,
   TWO_STAGE_AIM_SPEED,
   VIEW_HEIGHT,
   VIEW_WIDTH,
@@ -131,5 +133,61 @@ describe('shell launch constants (#37)', () => {
     // 初速 300 px/s・減速 300 px/s² なら頂点は 1 秒後、導火はその 88%
     expect(shellBurstDurationMs(-300)).toBeCloseTo(880)
     expect(SHELL_RISE_DECEL).toBe(300)
+  })
+
+  // A (#37 テスト追随): 導火時間は初速の大きさだけで決まる
+  // (|vy0| / 300 × 0.88 × 1000)。実プレイの初速域 400〜500 の値を固定する
+  it('shellBurstDurationMs is about 1173.33ms for |vy0| = 400 (slowest launch)', () => {
+    expect(shellBurstDurationMs(-400)).toBeCloseTo(1173.3333, 3)
+  })
+
+  it('shellBurstDurationMs is 1320ms for |vy0| = 450 (mid launch)', () => {
+    expect(shellBurstDurationMs(-450)).toBeCloseTo(1320, 3)
+  })
+
+  it('shellBurstDurationMs is about 1466.67ms for |vy0| = 500 (fastest launch)', () => {
+    expect(shellBurstDurationMs(-500)).toBeCloseTo(1466.6667, 3)
+  })
+
+  it('shellBurstDurationMs is symmetric in the sign of vy0', () => {
+    // 符号は向きの違いだけで、導火時間は |vy0| の関数 (厳密に一致する)
+    expect(shellBurstDurationMs(450)).toBe(shellBurstDurationMs(-450))
+    expect(shellBurstDurationMs(400)).toBe(shellBurstDurationMs(-400))
+  })
+
+  it('shellBurstDurationMs is 0 for a stationary shell (vy0 = 0)', () => {
+    expect(shellBurstDurationMs(0)).toBe(0)
+  })
+
+  it('shellBurstDurationMs grows strictly with |vy0|', () => {
+    expect(shellBurstDurationMs(-400)).toBeLessThan(shellBurstDurationMs(-450))
+    expect(shellBurstDurationMs(-450)).toBeLessThan(shellBurstDurationMs(-500))
+  })
+
+  it('shell constants are fixed at ratio 0.88 / decel 300 / offset 20', () => {
+    // docs/game-balance.md の定数表と一致させる正本値 (#37)
+    expect(SHELL_BURST_TIME_RATIO).toBe(0.88)
+    expect(SHELL_RISE_DECEL).toBe(300)
+    expect(SHELL_LAUNCH_OFFSET_PX).toBe(20)
+  })
+
+  // 開花点 y の解析値: 等加速度運動 y = 打ち上げ Y − (|vy0|·t − 減速/2·t²)、
+  // t = 導火時間 (秒)。玉は頂点に達する前に開花するため、開花点は
+  // プレイエリアの上部〜中部に収まる (docs/game-balance.md の幾何検証)
+  const burstY = (vy0: number): number => {
+    const t = shellBurstDurationMs(vy0) / 1000
+    return SHELL_LAUNCH_Y - (Math.abs(vy0) * t - (SHELL_RISE_DECEL / 2) * t * t)
+  }
+
+  it('burst point for |vy0| = 400 is about y=317, inside the play area', () => {
+    expect(burstY(-400)).toBeCloseTo(317.17, 2)
+    expect(burstY(-400)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
+    expect(burstY(-400)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
+  })
+
+  it('burst point for |vy0| = 500 is about y=169, inside the play area', () => {
+    expect(burstY(-500)).toBeCloseTo(169.33, 2)
+    expect(burstY(-500)).toBeGreaterThanOrEqual(PLAY_AREA_TOP)
+    expect(burstY(-500)).toBeLessThanOrEqual(PLAY_AREA_BOTTOM)
   })
 })

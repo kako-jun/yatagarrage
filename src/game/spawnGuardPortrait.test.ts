@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Bullet, Enemy } from '../types/GameState'
+import { SHELL_RISE_DECEL, shellBurstDurationMs } from '../types/GameState'
 import { areaCenter } from './areas'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
 import { getActiveLayout, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
@@ -113,6 +114,20 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(false)
     // 対照: 別の列の候補は重ならない
     expect(guard.enemySpawnOk(100, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
+  })
+
+  it('DT-1 縦: 縦向きでも既存玉が先に開花すれば同じ列に打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    // 既存玉は burstAt = 100ms で、候補が同じ列を上昇して寄与が
+    // 重なる前に開花して消える
+    const existing = enemy(242, 400, -450, 0, 100)
+    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
+  })
+
+  it('DT-1 縦: 縦向きでも隣の列の実物理の玉とは部分重なり (接近寄与のみ) で打ち上げできる', () => {
+    const guard = new SpawnGuard()
+    const existing = enemy(380.7, 700, -450, 0, shellBurstDurationMs(-450), SHELL_RISE_DECEL)
+    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('TC-L-24: 縦向きでも 3 メソッドは入力を変更せず、freeze 入力で例外を投げない', () => {
