@@ -5,7 +5,7 @@
 // INT-34〜35 は #32 のレビュー指摘 M-1 / N-1: シネマティック中の
 // セーフティネットによる凍結弾の除去防止とカラスのトレイル追加停止、
 // INT-N / INT-D / INT-S / INT-L は #33: 開幕タイムラインのランダム化、
-// INT-F1〜F3 は #41: フッターメタ帯のシーン連動 (main.ts の実配線))
+// INT-F1〜F4 は #41: フッターメタ帯のシーン連動 (main.ts の実配線))
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -1267,13 +1267,39 @@ export async function runIntegrationCases({ driver, server, check }) {
     `layoutId = ${snapshot.layoutId}, enemyCount at 2500ms = ${snapshot.enemyCount}`,
   )
 
-  // ---- セッション V: INT-F1〜F3 (#41): フッターメタ帯が main.ts の実配線
+  // ---- セッション V: INT-F1〜F4 (#41): フッターメタ帯が main.ts の実配線
   // (SceneManager.onSceneChange → syncFooterMeta) でタイトル画面でのみ
   // 表示されること。帯は DOM なので snapshot ではなくページ側で直接読む。
   // ゲームオーバー到達は INT-28 と同じ経路 (中央エリアの静止弾で本物の
-  // 被弾 → シネマティック通常終了) を使う
+  // 被弾 → シネマティック通常終了) を使う。INT-F4 のデバッグ往復は
+  // フックに遷移の窓口が無いため、実 UI (canvas へのマウスクリック) で
+  // 駆動する: タイトルの Debug Mode ボタン (横向き幾何で (670,550) の
+  // 110x32、中心 (725,566)) と、デバッグ画面ツールバーの「戻る」ボタン
+  // (x=200 の幅 70、ツールバー下段 y=120 の高さ 36、中心 (235,138)) を
+  // 論理座標 (800x600) → canvas の表示矩形へ換算してクリックする
   const footerHidden = () =>
     driver.page.evaluate(`document.querySelector('.footer-meta')?.hidden ?? null`)
+  const clickLogical = async (x, y) => {
+    const rect = await driver.page.evaluate(
+      `(() => { const r = document.querySelector('canvas').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } })()`,
+    )
+    const clientX = rect.left + (x / 800) * rect.width
+    const clientY = rect.top + (y / 600) * rect.height
+    await driver.page.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: clientX,
+      y: clientY,
+      button: 'left',
+      clickCount: 1,
+    })
+    await driver.page.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: clientX,
+      y: clientY,
+      button: 'left',
+      clickCount: 1,
+    })
+  }
 
   await driver.open(server.baseUrl)
   const titleSceneF = await driver.currentScene()
@@ -1308,5 +1334,26 @@ export async function runIntegrationCases({ driver, server, check }) {
     'INT-F3 ゲームオーバー到達後: シーンは gameover でフッター帯は hidden',
     snapshot.gameOver && gameoverSceneF === 'gameover' && gameoverFooterHidden === true,
     `gameOver = ${snapshot.gameOver}, scene = ${gameoverSceneF}, footerHidden = ${gameoverFooterHidden}`,
+  )
+
+  // INT-F4: デバッグ往復。ページを読み直してタイトルへ戻し、実 UI の
+  // クリックでデバッグへ遷移すると hidden になり、「戻る」でタイトルへ
+  // 戻ると再表示されることを 1 件で往復まとめて観測する
+  await driver.open(server.baseUrl)
+  await clickLogical(725, 566)
+  await driver.page.waitFor(`window.__yatagarrageTest.currentScene() === 'debug'`)
+  const debugSceneF = await driver.currentScene()
+  const debugFooterHidden = await footerHidden()
+  await clickLogical(235, 138)
+  await driver.page.waitFor(`window.__yatagarrageTest.currentScene() === 'title'`)
+  const backTitleSceneF = await driver.currentScene()
+  const backTitleFooterHidden = await footerHidden()
+  check(
+    'INT-F4 デバッグ往復: タイトルからデバッグへ遷移するとフッター帯は hidden になり、タイトルへ戻ると再表示される',
+    debugSceneF === 'debug' &&
+      debugFooterHidden === true &&
+      backTitleSceneF === 'title' &&
+      backTitleFooterHidden === false,
+    `debug: scene = ${debugSceneF}, footerHidden = ${debugFooterHidden} / back: scene = ${backTitleSceneF}, footerHidden = ${backTitleFooterHidden}`,
   )
 }

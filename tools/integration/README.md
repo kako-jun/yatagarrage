@@ -42,7 +42,8 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
   開幕タイムラインのランダム化 (#33) の境界 (開始前に
   setRngSequence する必須順序と 1ms 刻みの遷移フレーム観測) と、
   フッターメタ帯のシーン連動 (#41、INT-F: タイトルで表示 / game /
-  gameover で hidden を DOM で直接観測) を、
+  gameover で hidden を DOM で直接観測し、debug 往復は実 UI の
+  クリックで遷移して hidden → 再表示を観測) を、
   ページ再読込で隔離したセッション単位で検証する。ケース内のコメントに
   幾何の前提 (危険度寄与と先読みシミュレーション内の重力ドリフト) を
   残してある

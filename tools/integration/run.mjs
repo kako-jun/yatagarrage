@@ -4,7 +4,7 @@
 //   1. 本番ビルド (npm run build) — --skip-build で省略 (dist が前提)
 //   2. dist/ を静的配信し、headless Chrome で実ゲームを起動
 //   3. テストフック経由の疎通確認 (スモーク) を実行し、結果で終了コードを返す
-//   4. 続けて INT ケース (cases.mjs の INT-01〜INT-35 + INT-N/D/S/L/F) を実行する
+//   4. 続けて INT ケース (cases.mjs の INT-01〜INT-35 + INT-N/D/S/L + INT-F1〜F4) を実行する
 //
 // スモークは基盤の疎通確認として回帰保持し、INT ケースは別ファイル
 // (cases.mjs) に分けてこのランナーから呼ぶ。
@@ -137,7 +137,7 @@ async function main() {
       JSON.stringify(spawnResult),
     )
 
-    // 7. INT ケース本実装 (INT-01〜INT-35 + INT-N/D/S/L/F)。スモークとは別ファイルに分け、
+    // 7. INT ケース本実装 (INT-01〜INT-35 + INT-N/D/S/L + INT-F1〜F4)。スモークとは別ファイルに分け、
     //    結果は同じ results へ合算して終了コードに反映する
     console.log('== INT cases ==')
     await runIntegrationCases({ driver, server, check })
