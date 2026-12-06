@@ -123,6 +123,7 @@ describe('タイトル / ゲームオーバー画面の配置 (#28 追加ラウ�
     expect(geo.gameOverFontSize).toBe(72)
     expect(geo.scoreY).toBe(320)
     expect(geo.hintY).toBe(420)
+    expect(geo.hintFontSize).toBe(22)
   })
 
   it('gameOverSceneLayout: 縦向きは要素が縦に散ってフレーム内に収まる', () => {
@@ -132,6 +133,9 @@ describe('タイトル / ゲームオーバー画面の配置 (#28 追加ラウ�
     expect(geo.scoreY).toBeLessThan(geo.hintY)
     expect(geo.hintY).toBeLessThan(800)
     expect(geo.gameOverFontSize).toBeLessThan(72)
+    // ヒント文言 (#36 で長文化) は 22px 実測約 464px でビュー幅 450px を
+    // 超えるため、縦向きでは 20px (実測約 422px) に落とす (#36 nit)
+    expect(geo.hintFontSize).toBe(20)
   })
 })
 

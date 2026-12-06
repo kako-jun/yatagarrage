@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
+import { Text } from 'pixi.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { gameOverSceneLayout, LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from '../game/layout'
 import { GameOverScene } from './GameOverScene'
 
 // シーンの keydown リスナは匿名で解除 API が無いため、インスタンスは
@@ -139,5 +141,34 @@ describe('GameOverScene keydown (#36)', () => {
     scene.visible = false
     fireKeydown({ code: 'NumpadEnter', repeat: true })
     expect(onRestart).not.toHaveBeenCalled()
+  })
+
+  // ヒント文言の Text を子孫から探す (配置は content 層の中にある)
+  const findHintText = (): Text => {
+    const stack = [...scene.children]
+    while (stack.length > 0) {
+      const node = stack.pop()
+      if (node instanceof Text && node.text.startsWith('クリック')) return node
+      if (node && 'children' in node) stack.push(...node.children)
+    }
+    throw new Error('ヒント文言の Text が見つからない')
+  }
+
+  it('G-21: 横向きではヒントの fontSize がレイアウトの hintFontSize (22) と一致する (#36 nit)', () => {
+    const hint = findHintText()
+    expect(hint.style.fontSize).toBe(gameOverSceneLayout(LANDSCAPE_LAYOUT).hintFontSize)
+    expect(hint.style.fontSize).toBe(22)
+  })
+
+  it('G-22: 縦向きではヒントの fontSize がレイアウトの hintFontSize (20) になり、横向きへ戻すと 22 に戻る (#36 nit)', () => {
+    scene.setLayout(PORTRAIT_LAYOUT)
+    try {
+      const hint = findHintText()
+      expect(hint.style.fontSize).toBe(gameOverSceneLayout(PORTRAIT_LAYOUT).hintFontSize)
+      expect(hint.style.fontSize).toBe(20)
+    } finally {
+      scene.setLayout(LANDSCAPE_LAYOUT)
+    }
+    expect(findHintText().style.fontSize).toBe(22)
   })
 })
