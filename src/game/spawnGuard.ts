@@ -1,4 +1,11 @@
-import { Bullet, Enemy, ENEMY_SPAWN_Y, TWO_STAGE_AIM_SPEED } from '../types/GameState'
+import {
+  Bullet,
+  Enemy,
+  SHELL_LAUNCH_OFFSET_PX,
+  SHELL_RISE_DECEL,
+  shellBurstDurationMs,
+  TWO_STAGE_AIM_SPEED,
+} from '../types/GameState'
 import { areaFromPoint, areaRect, AREA_COUNT } from './areas'
 import { applyBulletBehaviors } from './bulletBehaviors'
 import { computeAreaDanger, DANGER_THRESHOLD } from './danger'
@@ -21,7 +28,7 @@ import { getActiveLayout, gravityOrbitRadiusScale, type Layout } from './layout'
  *   敵弾のスポーン (GameScene.spawnEnemyBullet が唯一の経路で、
  *   scheduleDelay 経由の遅延スポーンもここを通る) のたびに、候補弾を
  *   加えた状態で今後 SPAWN_GUARD_HORIZON_MS の弾道を先読みし
- *   (重力・弾ビヘイビア・敵の落下まで本物と同じ規則で進める)、
+ *   (重力・弾ビヘイビア・玉の上昇と開花まで本物と同じ規則で進める)、
  *   その間に全 9 エリアが同時に危険になる瞬間があるなら、その弾は
  *   スポーンしない。
  *
@@ -38,18 +45,18 @@ import { getActiveLayout, gravityOrbitRadiusScale, type Layout } from './layout'
  *   (FIZZLE_SHORT_HORIZON_MS、毎フレーム) が、閾値ちょうどで
  *   1 フレームだけ発生する詰みを完成直前に捉える。
  *
- * 第 3 層: 敵スポーン位置の統制 (enemySpawnOk)
- *   敵本体だけの寄与で赤くなるエリアは弾の不発では救えないため、
- *   敵のスポーン位置は「敵だけの寄与が上限を超えるエリアが出ない」
- *   位置に限る (敵の落下は等速直線なのでこの予測は正確)。
+ * 第 3 層: 打ち上げ位置の統制 (enemySpawnOk)
+ *   玉本体だけの寄与で赤くなるエリアは弾の不発では救えないため、
+ *   玉の打ち上げ位置は「玉だけの寄与が上限を超えるエリアが出ない」
+ *   位置に限る (玉の上昇は初速と一定減速だけで決まる決定論的な
+ *   軌道なのでこの予測は正確)。
  *
  * 先読みの共通の前提:
  * - プレイヤーは現在位置に静止していると仮定する (ホーミング弾・
  *   二段階弾の狙いは現在位置固定で予測する)。ガードはスポーンの
  *   たびに再評価されるため、ずれが蓄積する前に再判定がかかる
- * - 先読み期間中に新規スポーンする敵本体は数えない (敵の初弾は
- *   スポーン後 1000〜2000ms の初弾遅延 (#33) の後で、その弾は
- *   改めてガードを通る)。敵本体の
+ * - 先読み期間中に新規に打ち上がる玉本体は数えない (玉が開花して
+ *   出す弾は全て改めてガードを通る)。玉本体の
  *   危険度寄与は最大でも 1 体 1.7 程度で、単独ではエリアを赤くできない
  * - 重力場はスクラッチ用の GravityField を nowMs まで進めて同期する
  *   (角度は経過時間に線形なので 1 回の update で一致する)
@@ -94,33 +101,41 @@ export const FIZZLE_MAX_ROUNDS = 4
 export const FIZZLE_MARGIN = 1.65
 
 /**
- * 敵本体だけの危険度寄与の上限。敵本体はスポーン時ガードでも
- * セーフティネット (弾の不発化) でも制御できないため、敵のスポーン
- * 位置の段階で「敵だけでエリアが赤くなる (2 体の寄与が重なる)」
- * 事態を防ぐ。敵の落下は等速直線で正確に予測できるので、この
- * チェックは先読みのずれの影響を受けない。
- * 上限 = 危険閾値 − 接近 1 件分 (0.35)。単独の敵の最大寄与は
- * 1.7 (内部 0.8 + 投影 0.3×3) なので単独では必ずスポーンでき、
- * 2 体の寄与が重なる場合だけを (合計を正確にシミュレーション
+ * 玉本体だけの危険度寄与の上限。玉本体はスポーン時ガードでも
+ * セーフティネット (弾の不発化) でも制御できないため、玉の打ち上げ
+ * 位置の段階で「玉だけでエリアが赤くなる (2 玉の寄与が重なる)」
+ * 事態を防ぐ。玉の上昇は初速と一定減速だけで決まる決定論的な軌道で
+ * 正確に予測できるので、このチェックは先読みのずれの影響を受けない。
+ * 上限 = 危険閾値 − 接近 1 件分 (0.35)。単独の玉の最大寄与は
+ * 1.7 (内部 0.8 + 投影 0.3×3) なので単独では必ず打ち上げでき、
+ * 2 玉の寄与が重なる場合だけを (合計を正確にシミュレーション
  * して) 弾く。弾の寄与が少し乗っても赤くならない余裕も残す
  */
 export const ENEMY_ONLY_DANGER_LIMIT = DANGER_THRESHOLD - 0.35
-/** 敵スポーン位置の再抽選回数 (GameScene.spawnEnemy が使う) */
+/** 打ち上げ位置の再抽選回数 (GameScene.launchShell が使う) */
 export const ENEMY_SPAWN_MAX_ATTEMPTS = 8
-/** enemySpawnOk のシミュレーション刻み (ms)。敵の落下は等速直線なので、スポーン時ガードのような細かい刻みは不要 */
+/** enemySpawnOk のシミュレーション刻み (ms)。玉の軌道は滑らかな等加速度運動なので、スポーン時ガードのような細かい刻みは不要 */
 export const ENEMY_SPAWN_CHECK_STEP_MS = 50
 /**
- * enemySpawnOk の先読み上限 (ms)。候補が画面を抜けるまでを覆う。
- * 横向きでは最大で (560+50)/100 ≈ 6.1 秒、縦向き (#28、プレイエリア
- * 下端 747) では (747+50)/100 ≈ 8.0 秒かかるため、その両方を覆う値にする。
- * 横向きでは全敵が 6.1 秒までに抜けてループが早期終了するので、
- * 上限を伸ばしても横向きの判定結果は変わらない
+ * enemySpawnOk の先読み上限 (ms)。玉は導火時間 (初速の最大値でも
+ * 500 / 300 × 0.88 ≈ 1.47 秒) で全て開花して消えるため、実際は
+ * その時点でループが早期終了する。これは全玉が消えるまでの
+ * 安全弁としての上限
  */
 export const ENEMY_SPAWN_HORIZON_MS = 8200
 
+type SimEnemy = {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  riseDecel: number
+  burstAt: number
+}
+
 type SimState = {
   bullets: Bullet[]
-  enemies: { x: number; y: number; vx: number; vy: number }[]
+  enemies: SimEnemy[]
   gravity: GravityField
 }
 
@@ -141,7 +156,14 @@ function createSimulation(
   if (nowMs > 0) gravity.update(nowMs)
   return {
     bullets: bullets.map(b => ({ ...b, data: { ...b.data } })),
-    enemies: enemies.map(e => ({ x: e.x, y: e.y, vx: e.vx, vy: e.vy })),
+    enemies: enemies.map(e => ({
+      x: e.x,
+      y: e.y,
+      vx: e.vx,
+      vy: e.vy,
+      riseDecel: e.riseDecel,
+      burstAt: e.burstAt,
+    })),
     gravity,
   }
 }
@@ -156,10 +178,13 @@ function stepSimulation(
   const area = layout.playArea
   const dt = SPAWN_GUARD_STEP_MS / 1000
   sim.gravity.update(SPAWN_GUARD_STEP_MS)
+  // 玉は GameScene.updateEnemies と同じ規則で進める: 減速を適用して
+  // 上昇し、導火時刻 (burstAt) に達したら開花して消える
   sim.enemies = sim.enemies.filter(e => {
+    e.vy += e.riseDecel * dt
     e.x += e.vx * dt
     e.y += e.vy * dt
-    return e.y <= area.bottom + 30
+    return t < e.burstAt
   })
   sim.bullets = sim.bullets.filter(b => {
     sim.gravity.applyTo(b, SPAWN_GUARD_STEP_MS)
@@ -224,33 +249,52 @@ function contributesToArea(bullet: Bullet, index: number, layout: Layout): boole
  */
 export class SpawnGuard {
   /**
-   * 敵スポーン位置の可否: 候補位置 (x, 落下速度 vy) に敵を出すと、
-   * その敵が画面を抜けるまでの間に「敵本体だけの危険度寄与」が
-   * ENEMY_ONLY_DANGER_LIMIT 以上になるエリアが出るかを、既存の敵の
-   * 落下と合わせてシミュレーションする。true = 出してよい。
-   * 敵の落下は等速直線なので、この予測は正確 (ずれなし)。
+   * 打ち上げ位置の可否: 候補位置 (x, 初速 candidateVy) に玉を打ち
+   * 上げると、その玉が開花するまでの間に「玉本体だけの危険度寄与」が
+   * ENEMY_ONLY_DANGER_LIMIT 以上になるエリアが出るかを、既存の玉の
+   * 上昇・開花と合わせてシミュレーションする。true = 打ち上げてよい。
+   * 玉の軌道は初速と一定減速だけで決まるため、この予測は正確 (ずれなし)。
+   * 候補の減速・導火時間は実物と同じ定数 (SHELL_RISE_DECEL /
+   * shellBurstDurationMs) から導く。nowMs は既存の玉の burstAt
+   * (絶対時刻) と候補の導火時刻を同じ時計で比べるための現在時刻。
    */
   enemySpawnOk(
     candidateX: number,
     candidateVy: number,
     enemies: readonly Enemy[],
     layout: Layout = getActiveLayout(),
+    nowMs = 0,
   ): boolean {
-    const simEnemies = enemies.map(e => ({ x: e.x, y: e.y, vx: e.vx, vy: e.vy }))
-    simEnemies.push({ x: candidateX, y: ENEMY_SPAWN_Y, vx: 0, vy: candidateVy })
+    const simEnemies: SimEnemy[] = enemies.map(e => ({
+      x: e.x,
+      y: e.y,
+      vx: e.vx,
+      vy: e.vy,
+      riseDecel: e.riseDecel,
+      burstAt: e.burstAt,
+    }))
+    simEnemies.push({
+      x: candidateX,
+      y: layout.playArea.bottom + SHELL_LAUNCH_OFFSET_PX,
+      vx: 0,
+      vy: candidateVy,
+      riseDecel: SHELL_RISE_DECEL,
+      burstAt: nowMs + shellBurstDurationMs(candidateVy),
+    })
     const stepMs = ENEMY_SPAWN_CHECK_STEP_MS
     const dt = stepMs / 1000
-    // 候補が画面を抜けるまで
+    // 全ての玉が開花して消えるまで
     for (let t = 0; t <= ENEMY_SPAWN_HORIZON_MS; t += stepMs) {
       const scores = computeAreaDanger([], simEnemies, layout)
       if (scores.some(score => score >= ENEMY_ONLY_DANGER_LIMIT)) return false
       for (const e of simEnemies) {
+        e.vy += e.riseDecel * dt
         e.x += e.vx * dt
         e.y += e.vy * dt
       }
-      // 画面を抜けた敵を取り除く (候補が抜けたら終了)
+      // 開花した玉を取り除く (全て消えたら終了)
       for (let i = simEnemies.length - 1; i >= 0; i--) {
-        if (simEnemies[i].y > layout.playArea.bottom + 30) simEnemies.splice(i, 1)
+        if (nowMs + t + stepMs >= simEnemies[i].burstAt) simEnemies.splice(i, 1)
       }
       if (simEnemies.length === 0) break
     }

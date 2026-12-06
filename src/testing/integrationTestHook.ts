@@ -102,9 +102,11 @@ export type GameSceneTestHook = {
   /** 被弾でシナリオが中断しないよう無敵化する (解除も可) */
   setInvincible: (invincible: boolean) => void
   /**
-   * 本物の spawnEnemy を 1 回呼ぶ。rng の消費数から再抽選回数を逆算できる:
-   * 消費数 = 1 (落下速度) + 試行回数 (候補 x の抽選) + (スポーン成功時 2:
-   * patternId と射撃間隔)。決定論化は setRngSequence と組み合わせる
+   * 本物の launchShell を 1 回呼ぶ (今すぐ 1 発打ち上げる。#37 で敵が
+   * 打ち上げ玉モデルになったため、フック名は互換のため据え置き)。
+   * rng の消費数から再抽選回数を逆算できる:
+   * 消費数 = 1 (初速 vy0) + 試行回数 (候補 x の抽選) + (打ち上げ成功時 1:
+   * patternId)。決定論化は setRngSequence と組み合わせる
    */
   spawnEnemyNow: () => { spawned: boolean; rngCallsUsed: number }
   /**

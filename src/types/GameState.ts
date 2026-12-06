@@ -21,8 +21,30 @@ export const PLAY_AREA_CENTER_X = (PLAY_AREA_LEFT + PLAY_AREA_RIGHT) / 2
 /** 二段階弾が後半でプレイヤー狙いに切り替わる時の速度 (px/s)。GameScene と spawnGuard で共有する */
 export const TWO_STAGE_AIM_SPEED = 250
 
-/** 敵のスポーン Y 座標 (プレイエリア上端の 20px 上、画面外から現れる)。GameScene と spawnGuard で共有する */
-export const ENEMY_SPAWN_Y = PLAY_AREA_TOP - 20
+/**
+ * 打ち上げ玉の発射 Y オフセット (px): 玉はプレイエリア下端の外
+ * (bottom + この値) から打ち上がる (#37)。GameScene と spawnGuard で共有する
+ */
+export const SHELL_LAUNCH_OFFSET_PX = 20
+
+/** 横向きレイアウトでの打ち上げ Y 座標 (プレイエリア下端 + オフセット) */
+export const SHELL_LAUNCH_Y = PLAY_AREA_BOTTOM + SHELL_LAUNCH_OFFSET_PX
+
+/** 打ち上げ玉の減速 (px/s²)。上昇中は vy に毎秒この値が加わる (上向きが負) */
+export const SHELL_RISE_DECEL = 300
+
+/**
+ * 導火時刻の係数: 開花は頂点到達時刻 (|vy0| / 減速) のこの割合の時点で
+ * 起きる (#37)。1 未満なので玉はまだ上昇している間に開花する
+ */
+export const SHELL_BURST_TIME_RATIO = 0.88
+
+/**
+ * 初速 vy0 (px/s、上向きが負) から導火時間 (ms) を導く純粋関数。
+ * GameScene (玉の生成) と spawnGuard (候補玉の先読み) で共有する
+ */
+export const shellBurstDurationMs = (vy0: number): number =>
+  (Math.abs(vy0) / SHELL_RISE_DECEL) * SHELL_BURST_TIME_RATIO * 1000
 
 export type Vec2 = { x: number; y: number }
 
@@ -62,12 +84,21 @@ export type BulletData = {
   secondStage?: boolean
 }
 
+/**
+ * 打ち上げ玉 (#37): プレイエリア下端の外から打ち上がり、減速しながら
+ * 上昇して burstAt に 1 回だけ開花 (パターン発射) して消える。
+ * 旧「落下しながら撃ち続ける砲台」モデルは廃止した
+ */
 export type Enemy = Entity & {
   patternId: number
   spawnedAt: number
-  shootIntervalMs: number
-  nextShootAt: number
+  /** 開花する絶対時刻 (ms)。この時刻に firePattern を 1 回だけ呼んで玉は消える */
+  burstAt: number
+  /** 上昇の減速 (px/s²)。毎フレーム vy += riseDecel * dt で適用する */
+  riseDecel: number
+  /** 開花時の基準角 (スパイラル用)。繰り返し発射では使わない */
   spiralAngle: number
+  /** 開花時の基準角 (回転用)。繰り返し発射では使わない */
   rotationAngle: number
 }
 
@@ -138,8 +169,8 @@ export const createInitialGameState = (layout: Layout = getActiveLayout()): Game
   enemies: [],
   enemyBullets: [],
   lastFiredAt: 0,
-  // 仮の値。実際の初回スポーン時刻は GameScene.initWithState が rng で
-  // 抽選して上書きする (#33)。スポーン後は「前回スポーン時刻」として使われる
+  // 仮の値。実際の初回打ち上げ時刻は GameScene.initWithState が rng で
+  // 抽選して上書きする (#33)。打ち上げ後は「前回打ち上げ時刻」として使われる
   enemySpawnAt: 1500,
   invincibleUntilMs: 2500,
   // 初期位置 (中央エリア) のエリア index。initWithState で現在位置から再計算される

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { areaCenter, areaFromPoint } from '../game/areas'
 import {
   createInitialGameState,
-  ENEMY_SPAWN_Y,
+  SHELL_LAUNCH_OFFSET_PX,
+  SHELL_LAUNCH_Y,
+  SHELL_RISE_DECEL,
+  shellBurstDurationMs,
   PLAY_AREA_BOTTOM,
   PLAY_AREA_CENTER_X,
   PLAY_AREA_LEFT,
   PLAY_AREA_RIGHT,
-  PLAY_AREA_TOP,
   TWO_STAGE_AIM_SPEED,
   VIEW_HEIGHT,
   VIEW_WIDTH,
@@ -119,9 +121,15 @@ describe('REG-04: two-stage aim speed constant', () => {
   })
 })
 
-describe('enemy spawn Y constant', () => {
-  it('ENEMY_SPAWN_Y is PLAY_AREA_TOP - 20 (currently -20)', () => {
-    expect(ENEMY_SPAWN_Y).toBe(PLAY_AREA_TOP - 20)
-    expect(ENEMY_SPAWN_Y).toBe(-20)
+describe('shell launch constants (#37)', () => {
+  it('SHELL_LAUNCH_Y is PLAY_AREA_BOTTOM + 20 (currently 580)', () => {
+    expect(SHELL_LAUNCH_Y).toBe(PLAY_AREA_BOTTOM + SHELL_LAUNCH_OFFSET_PX)
+    expect(SHELL_LAUNCH_Y).toBe(580)
+  })
+
+  it('shellBurstDurationMs peaks at 88% of the rise to the apex', () => {
+    // 初速 300 px/s・減速 300 px/s² なら頂点は 1 秒後、導火はその 88%
+    expect(shellBurstDurationMs(-300)).toBeCloseTo(880)
+    expect(SHELL_RISE_DECEL).toBe(300)
   })
 })

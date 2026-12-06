@@ -33,7 +33,15 @@ const bullet = (x: number, y: number, vx = 0, vy = 0): Bullet => ({
   data: {},
 })
 
-const enemy = (x: number, y: number, vy: number, vx = 0): Enemy => ({
+// #37 の最小追随: burstAt / riseDecel を持つ玉ファクトリ (spawnGuard.test.ts と同じ流儀)
+const enemy = (
+  x: number,
+  y: number,
+  vy: number,
+  vx = 0,
+  burstAt = Number.MAX_SAFE_INTEGER,
+  riseDecel = 0,
+): Enemy => ({
   id: nextId++,
   x,
   y,
@@ -43,8 +51,8 @@ const enemy = (x: number, y: number, vy: number, vx = 0): Enemy => ({
   alive: true,
   patternId: 1,
   spawnedAt: 0,
-  shootIntervalMs: 1000,
-  nextShootAt: 1500,
+  burstAt,
+  riseDecel,
   spiralAngle: 0,
   rotationAngle: 0,
 })
@@ -87,54 +95,24 @@ describe('SpawnGuard 縦向き (TC-L-18〜TC-L-24)', () => {
     expect(scores.some(s => s < DANGER_THRESHOLD)).toBe(true)
   })
 
-  it('TC-L-20: 縦向きで敵が居なければ enemySpawnOk はプレイエリア全幅・速度両極で true', () => {
+  it('TC-L-20: 縦向きで玉が居なければ enemySpawnOk はプレイエリア全幅・初速両極で true', () => {
     const guard = new SpawnGuard()
     for (let x = PORTRAIT_LAYOUT.playArea.left; x <= PORTRAIT_LAYOUT.playArea.right; x += 37) {
-      for (const vy of [100, 200]) {
+      for (const vy of [-400, -500]) {
         expect(guard.enemySpawnOk(x, vy, [], PORTRAIT_LAYOUT)).toBe(true)
       }
     }
   })
 
-  it('TC-L-21: 先読み上限 (8200ms) 内で初めて重なる遅い重なりを enemySpawnOk は見逃さない', () => {
-    // 注: ここで使う vy (既存敵 10 / 候補 58) は実ゲームの敵の落下速度
-    // 範囲 (100〜200) の外であり、実プレイでは到達しない。本テストは
-    // 先読みホライズンの境界を固定する特性化テストであり、「先読み
-    // 漏れ」の指摘と誤読しないこと (TC-L-22 も同じ)
-    // 構成: 既存の敵は中央列の下段エリア (600, vy=10) に居て単独寄与は
-    // 1.7 (上限 1.85 未満)。候補 (vy=58) の 1.0 秒投影が下段エリアへ
-    // 初めて届くのは t=7950ms で、旧ホライズン 7000ms では見逃す。
-    // (同列・同速 vy=100 の対は t=0 から重なるため、ホライズンの検証には
-    // 「初めて重なる時刻が遅い」この構成を使う)
+  it('TC-L-21: 縦向きでも同じ列で寄与が重なる位置には打ち上げさせない', () => {
+    // #37 で玉モデルに合わせて書き換え。旧 TC-L-21 / TC-L-22 (落下敵の
+    // 先読みホライズン境界の特性化) と旧 TC-L-23 (下端 +30 除去境界) は
+    // 落下モデルの消滅に伴い削除した (玉は導火時刻で開花して消える)
     const guard = new SpawnGuard()
-    const existing = enemy(242, 600, 10)
-    expect(guard.enemySpawnOk(242, 58, [existing], PORTRAIT_LAYOUT)).toBe(false)
+    const existing = enemy(242, 700, -450)
+    expect(guard.enemySpawnOk(242, -450, [existing], PORTRAIT_LAYOUT)).toBe(false)
     // 対照: 別の列の候補は重ならない
-    expect(guard.enemySpawnOk(100, 58, [existing], PORTRAIT_LAYOUT)).toBe(true)
-  })
-
-  it('TC-L-22 (特性化): enemySpawnOk の先読み上限境界 — 重なりが 8100/8200ms で始まる候補は false、8250ms で始まる候補は true', () => {
-    // 注: vy=56〜57 の候補と vy=10 の既存敵は実ゲームの敵の落下速度
-    // 範囲 (100〜200) の外で実プレイでは到達しない (TC-L-21 の注記参照)。
-    // 既存の敵 (242, 600, vy=10) の下段エリア寄与 1.7 に対し、候補の
-    // 1.0 秒投影 (+0.3) が初めて届く時刻は候補の vy で決まる:
-    // vy=57 → t=8100ms、vy=56.5 → t=8200ms、vy=56 → t=8250ms (上限外)。
-    // ループ上限 t <= 8200ms (刻み 50ms) の現行挙動を仕様として固定する
-    const guard = new SpawnGuard()
-    const existing = enemy(242, 600, 10)
-    expect(guard.enemySpawnOk(242, 57, [existing], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 56.5, [existing], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 56, [existing], PORTRAIT_LAYOUT)).toBe(true)
-  })
-
-  it('TC-L-23: 画面外除去の境界 (bottom+30) — y=777 の敵は残って重なり y=778 の敵は除去される', () => {
-    // 除去判定は e.y > bottom+30 (縦向きでは 777) の厳密 >。
-    // vy=0 で下端に留まる敵: y=777 は先読み中ずっと残り、候補 (vy=100) が
-    // 下段エリアへ来た時点で寄与が重なって false。y=778 は初回スコア後に
-    // 除去されるため、候補単独の寄与 (最大 1.7) では上限に達せず true
-    const guard = new SpawnGuard()
-    expect(guard.enemySpawnOk(242, 100, [enemy(242, 777, 0)], PORTRAIT_LAYOUT)).toBe(false)
-    expect(guard.enemySpawnOk(242, 100, [enemy(242, 778, 0)], PORTRAIT_LAYOUT)).toBe(true)
+    expect(guard.enemySpawnOk(100, -450, [existing], PORTRAIT_LAYOUT)).toBe(true)
   })
 
   it('TC-L-24: 縦向きでも 3 メソッドは入力を変更せず、freeze 入力で例外を投げない', () => {

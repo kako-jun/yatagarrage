@@ -75,45 +75,35 @@ import type { GameSceneTestHook, IntegrationBulletSpec} from '../testing/integra
 import {
 Bullet,
 Enemy,
-ENEMY_SPAWN_Y,
 GameState,
+SHELL_LAUNCH_OFFSET_PX,
+SHELL_RISE_DECEL,
+shellBurstDurationMs,
 TWO_STAGE_AIM_SPEED,
 type Vec2,
 } from '../types/GameState'
 
+/** 打ち上げ間隔 (ms)。玉はこの間隔で 1 発ずつ打ち上がる (#37) */
 const ENEMY_SPAWN_INTERVAL_MS = 1000
 /**
- * 初回敵スポーン時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
+ * 初回打ち上げ時刻のランダム範囲 (ms、ゲーム開始からの絶対時刻。#33)。
  * 開幕の時間軸が毎回固定だった問題への仕様変更で、出現位置・パターンと
- * 同様に初回スポーン時刻も毎回変わるようにする。2 体目以降のスポーン
- * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない
+ * 同様に初回打ち上げ時刻も毎回変わるようにする。2 発目以降の打ち上げ
+ * 間隔は従来通り ENEMY_SPAWN_INTERVAL_MS で変わらない。
+ * #37 で敵モデルが打ち上げ玉に変わったが、この窓の趣旨 (初回登場
+ * 時刻 2000〜3000ms) は「初回打ち上げ時刻」としてそのまま維持する
  */
 export const FIRST_ENEMY_SPAWN_TIME_MIN_MS = 2000
 export const FIRST_ENEMY_SPAWN_TIME_MAX_MS = 3000
-const ENEMY_FALL_SPEED_MIN = 100
-const ENEMY_FALL_SPEED_MAX = 200
-const ENEMY_FIRE_INTERVAL_MIN = 800
-const ENEMY_FIRE_INTERVAL_MAX = 1500
 /**
- * 初弾遅延のランダム範囲 (ms、スポーンから初発まで。#33)。
- * 従来は 1500ms 固定で、初回スポーン時刻の固定と合わせて開幕の
- * 初弾・初赤化の時刻が毎回同じになっていた。2 発目以降の射撃間隔
- * (ENEMY_FIRE_INTERVAL_MIN/MAX) の意味は変えない
+ * 打ち上げ玉の初速の大きさの範囲 (px/s、#37)。実際の vy はこの値の
+ * 負数 (上向き)。減速 SHELL_RISE_DECEL = 300 px/s²・導火係数 0.88 と
+ * 合わせると、導火時間は約 1173〜1467ms、開花点は横向きで
+ * y ≈ 169〜317 (打ち上げ Y = 580 基準) に分布する
+ * (docs/game-balance.md の打ち上げ玉節に幾何の検証を記載)
  */
-export const FIRST_SHOT_DELAY_MIN_MS = 1000
-export const FIRST_SHOT_DELAY_MAX_MS = 2000
-/**
- * 射撃間隔の抽選割合 ratio (0〜1) を初弾遅延 (ms) へ線形に写す純粋関数
- * (#33)。ratio は spawnEnemy が射撃間隔の抽選値から導く割合で、この
- * 関数は rng を消費しない (純粋計算のみ)。境界は ratio = 0 で
- * FIRST_SHOT_DELAY_MIN_MS、ratio = 1 で FIRST_SHOT_DELAY_MAX_MS
- */
-export function firstShotDelayFromRatio(ratio: number): number {
-return (
-FIRST_SHOT_DELAY_MIN_MS +
-ratio * (FIRST_SHOT_DELAY_MAX_MS - FIRST_SHOT_DELAY_MIN_MS)
-)
-}
+const SHELL_VY0_SPEED_MIN = 400
+const SHELL_VY0_SPEED_MAX = 500
 const BULLET_DEFAULT_LIFESPAN_MS = 6000
 const BULLET_DEFAULT_RADIUS = 4
 const ENEMY_RADIUS = 15
@@ -357,17 +347,17 @@ this.selectArea(index)
 
 initWithState(state: GameState): void {
 this.state = state
-// 開幕タイムラインのランダム化 (#33): 初回スポーン時刻を
-// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。スポーンの
+// 開幕タイムラインのランダム化 (#33): 初回打ち上げ時刻を
+// FIRST_ENEMY_SPAWN_TIME_MIN_MS〜MAX_MS の窓で抽選する。打ち上げの
 // ゲートは elapsedMs - enemySpawnAt >= ENEMY_SPAWN_INTERVAL_MS なので、
-// 抽選した初回スポーン時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
+// 抽選した初回打ち上げ時刻から ENEMY_SPAWN_INTERVAL_MS を引いた値を
 // enemySpawnAt に入れる (復元 state では elapsedMs を起点にする。
 // nextScoreAt 等の他の初期時刻と同じ流儀)。
 // 抽選をここで行う理由: rng は GameScene 側にしか無く、
 // createInitialGameState は rng を持たない純粋な初期状態生成として
 // 保ちたいため (その enemySpawnAt = 1500 はここで上書きされる仮の値)。
-// rng 消費はゲーム開始時にこの 1 回だけで、spawnEnemy 内の既存の抽選
-// (vy → 候補 x → patternId → 射撃間隔) の回数・順序は変えない
+// rng 消費はゲーム開始時にこの 1 回だけで、launchShell 内の抽選
+// (vy0 → 候補 x → patternId) の回数・順序は変えない
 state.enemySpawnAt =
 state.elapsedMs +
 (FIRST_ENEMY_SPAWN_TIME_MIN_MS - ENEMY_SPAWN_INTERVAL_MS) +
@@ -623,14 +613,15 @@ this.hitCinematic.focus = anchors.cinematicFocus
 }
 // 凍結情報 (#32) は再配置不要: frozenBulletId は id、frozenPhaseMs は
 // 時刻スカラーであり、座標スナップショットを持たないため
-// 新プレイエリアの x 範囲外の敵はここで除去する (#28 S1)。敵の
-// 通常カリングは落下方向 (y) しか見ないため、横→縦切替で右側に
-// 残った敵が画面外から撃ち続けてしまう。除去マージンは danger.ts の
-// 危険度計算が源として数える範囲 (±80px) に合わせる: その外の敵は
-// 危険度へ一切寄与しない (赤予告に出ない) ため残す意味がなく、
-// ±80 以内の敵は home / 投影として危険度に効くので落下カリングに
-// 任せる (docs/architecture.md「プレイエリア外へ出たものは通常の
-// カリングで消える」を敵の x 方向についても成立させる)
+// 新プレイエリアの x 範囲外の玉はここで除去する (#28 S1)。玉の
+// 通常の消滅は開花 (burstAt) でしか起きないため、横→縦切替で右側に
+// 残った玉が画面外から開花して弾を出し続けてしまう。除去マージンは
+// danger.ts の危険度計算が源として数える範囲 (±80px) に合わせる:
+// その外の玉は危険度へ一切寄与しない (赤予告に出ない) ため残す
+// 意味がなく、±80 以内の玉は home / 投影として危険度に効くので
+// 開花での消滅に任せる (docs/architecture.md「プレイエリア外へ
+// 出たものは通常のカリングで消える」を玉の x 方向についても
+// 成立させる)
 const area = layout.playArea
 state.enemies = state.enemies.filter(enemy => {
 if (enemy.x < area.left - 80 || enemy.x > area.right + 80) {
@@ -646,7 +637,7 @@ this.updateUI()
 createTestHook(): GameSceneTestHook {
 let steppedFrames = 0
 let rngCalls = 0
-// rng の消費数を数える (spawnEnemy の再抽選回数の観測用)。
+// rng の消費数を数える (launchShell の再抽選回数の観測用)。
 // フック生成時 = テストモードでしか差し替わらない
 const baseRng = this.rng
 this.rng = () => {
@@ -735,7 +726,7 @@ spawnEnemyNow: () => {
 if (!this.state) return { spawned: false, rngCallsUsed: 0 }
 const before = this.state.enemies.length
 const callsBefore = rngCalls
-this.spawnEnemy()
+this.launchShell()
 return { spawned: this.state.enemies.length > before, rngCallsUsed: rngCalls - callsBefore }
 },
 setRngSequence: values => {
@@ -1558,57 +1549,52 @@ if (!this.state) return
 const state = this.state
 if (state.elapsedMs - state.enemySpawnAt < ENEMY_SPAWN_INTERVAL_MS) return
 state.enemySpawnAt = state.elapsedMs
-this.spawnEnemy()
+this.launchShell()
 }
 
-private spawnEnemy(): void {
+/**
+ * 打ち上げ玉を 1 発打ち上げる (#37)。玉はプレイエリア下端の外から
+ * 上昇し、導火時刻 (burstAt) に開花して消える一発完結モデルで、
+ * 旧「上端から落下しながら撃ち続ける砲台」は廃止した。
+ *
+ * rng の消費順序 (統合フック setRngSequence の決定論再現のため固定し、
+ * 無駄な消費を足さない): 1. vy0 (初速) → 2. 候補 x (再抽選のたびに
+ * 1 回) → 3. patternId (打ち上げ成功時のみ)
+ */
+private launchShell(): void {
 if (!this.state) return
-const vy = ENEMY_FALL_SPEED_MIN + this.rng() * (ENEMY_FALL_SPEED_MAX - ENEMY_FALL_SPEED_MIN)
-// 安全エリア保証 (spawnGuard.enemySpawnOk): 敵本体だけの危険度
-// 寄与が重なってエリアが赤くなる位置にはスポーンさせない。
+const vy = -(SHELL_VY0_SPEED_MIN + this.rng() * (SHELL_VY0_SPEED_MAX - SHELL_VY0_SPEED_MIN))
+// 安全エリア保証 (spawnGuard.enemySpawnOk): 玉本体だけの危険度
+// 寄与が重なってエリアが赤くなる位置には打ち上げない。
 // 位置を最大 ENEMY_SPAWN_MAX_ATTEMPTS 回まで引き直し、すべて
-// 不可なら今回のスポーン自体を見送る (次回は 1 秒後)
+// 不可なら今回の打ち上げ自体を見送る (次回は 1 秒後)
 let x: number | null = null
 for (let attempt = 0; attempt < ENEMY_SPAWN_MAX_ATTEMPTS; attempt++) {
 const spawnArea = this.layout.playArea
 const candidateX =
 spawnArea.left + 50 + this.rng() * (spawnArea.right - spawnArea.left - 100)
-if (this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout)) {
+if (
+this.spawnGuard.enemySpawnOk(candidateX, vy, this.state.enemies, this.layout, this.state.elapsedMs)
+) {
 x = candidateX
 break
 }
 }
 if (x === null) return
-// rng の消費順序は従来のオブジェクトリテラルの評価順 (vy → 候補 x →
-// patternId → 射撃間隔) のまま変えないため、patternId を先に確定させる
 const patternId = 1 + Math.floor(this.rng() * PATTERN_COUNT)
-const shootIntervalMs =
-ENEMY_FIRE_INTERVAL_MIN +
-this.rng() * (ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
-// 初弾遅延のランダム化 (#33): 新しい rng 抽選は足さず、直前の射撃間隔の
-// 抽選値の割合を再利用して FIRST_SHOT_DELAY_MIN_MS〜MAX_MS の窓へ写す。
-// これにより spawnEnemy の rng 消費回数・順序 (vy → 候補 x →
-// patternId → 射撃間隔) は従来通りで、統合フック setRngSequence の
-// 再現性も保たれる。初弾遅延は全ての敵にこの同じ経路で適用する
-// (2 体目以降の敵の初弾もこの窓で決まる)。射撃間隔が長い敵ほど
-// 初弾も遅くなる相関が生じるが、敵ごとの「撃ち始める間合い」の
-// 個体差として一貫した写像になっている
-const firstShotDelayMs = firstShotDelayFromRatio(
-(shootIntervalMs - ENEMY_FIRE_INTERVAL_MIN) /
-(ENEMY_FIRE_INTERVAL_MAX - ENEMY_FIRE_INTERVAL_MIN)
-)
+const now = this.state.elapsedMs
 const enemy: Enemy = {
 id: this.nextEntityId++,
 x,
-y: ENEMY_SPAWN_Y,
+y: this.layout.playArea.bottom + SHELL_LAUNCH_OFFSET_PX,
 vx: 0,
 vy,
 radius: ENEMY_RADIUS,
 alive: true,
 patternId,
-spawnedAt: this.state.elapsedMs,
-shootIntervalMs,
-nextShootAt: this.state.elapsedMs + firstShotDelayMs,
+spawnedAt: now,
+burstAt: now + shellBurstDurationMs(vy),
+riseDecel: SHELL_RISE_DECEL,
 spiralAngle: 0,
 rotationAngle: 0,
 }
@@ -1620,21 +1606,24 @@ if (!this.state) return
 const dt = deltaMs / 1000
 const state = this.state
 state.enemies = state.enemies.filter(enemy => {
+// 玉の物理: 一定減速で上昇する (spawnGuard の先読みと同規則)
+enemy.vy += enemy.riseDecel * dt
 enemy.x += enemy.vx * dt
 enemy.y += enemy.vy * dt
-if (enemy.y > this.layout.playArea.bottom + 30) {
+if (state.elapsedMs >= enemy.burstAt) {
+// 開花: パターンを 1 回だけ発射して玉は消える。scheduleDelay の
+// 遅延発射は開花点のスナップショットから出る (enemyShoot 側の
+// ctx.enemy がこの時点の座標を閉じ込める) ため、そのまま成立する
+this.burstShell(enemy)
 this.trailLayer.remove(enemy.id)
 return false
-}
-if (state.elapsedMs >= enemy.nextShootAt) {
-this.enemyShoot(enemy)
-enemy.nextShootAt = state.elapsedMs + enemy.shootIntervalMs
 }
 return true
 })
 }
 
-private enemyShoot(enemy: Enemy): void {
+/** 開花: 玉のパターンを 1 回だけ発射する (#37。旧 enemyShoot の周回発射は廃止) */
+private burstShell(enemy: Enemy): void {
 if (!this.state) return
 const state = this.state
 const player = state.player

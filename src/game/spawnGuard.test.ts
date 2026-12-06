@@ -21,7 +21,16 @@ const bullet = (x: number, y: number, vx = 0, vy = 0): Bullet => ({
   data: {},
 })
 
-const enemy = (x: number, y: number, vy: number): Enemy => ({
+// #37 の最小追随: 旧 shootIntervalMs / nextShootAt を burstAt / riseDecel に
+// 置き換えたファクトリ。デフォルトでは減速 0・開花はるか未来とし、
+// 従来テストが前提にした「等速直線で動き続ける敵本体」の配置を保つ
+const enemy = (
+  x: number,
+  y: number,
+  vy: number,
+  burstAt = Number.MAX_SAFE_INTEGER,
+  riseDecel = 0,
+): Enemy => ({
   id: nextId++,
   x,
   y,
@@ -31,8 +40,8 @@ const enemy = (x: number, y: number, vy: number): Enemy => ({
   alive: true,
   patternId: 1,
   spawnedAt: 0,
-  shootIntervalMs: 1000,
-  nextShootAt: 1500,
+  burstAt,
+  riseDecel,
   spiralAngle: 0,
   rotationAngle: 0,
 })
@@ -93,20 +102,20 @@ describe('SpawnGuard.planFizzle', () => {
 })
 
 describe('SpawnGuard.enemySpawnOk', () => {
-  it('敵が居なければどの位置でもスポーンできる (単独の最大寄与 1.7 < 上限)', () => {
+  it('玉が居なければどの位置でも打ち上げできる (単独の最大寄与 1.7 < 上限)', () => {
     const guard = new SpawnGuard()
-    expect(guard.enemySpawnOk(430, 100, [])).toBe(true)
-    expect(guard.enemySpawnOk(150, 200, [])).toBe(true)
+    expect(guard.enemySpawnOk(430, -450, [])).toBe(true)
+    expect(guard.enemySpawnOk(150, -500, [])).toBe(true)
   })
 
-  it('同じ列を追い越して寄与が重なる位置にはスポーンさせない', () => {
+  it('同じ列で寄与が重なる位置には打ち上げさせない', () => {
     const guard = new SpawnGuard()
-    // 既存の敵が列中央をゆっくり落下中。真後ろから速い敵を出すと
-    // 同じエリア内で寄与が重なり、敵だけで赤くなってしまう
-    const existing = enemy(430, 0, 100)
-    expect(guard.enemySpawnOk(430, 200, [existing])).toBe(false)
+    // 既存の玉が下段エリアを上昇中。同じ列へ打ち上げると下段エリアで
+    // 寄与が重なり、玉だけで赤くなってしまう
+    const existing = enemy(430, 520, -450)
+    expect(guard.enemySpawnOk(430, -450, [existing])).toBe(false)
     // 別の列なら寄与は重ならない
-    expect(guard.enemySpawnOk(150, 200, [existing])).toBe(true)
+    expect(guard.enemySpawnOk(150, -450, [existing])).toBe(true)
   })
 })
 
@@ -580,19 +589,19 @@ describe('SpawnGuard.planFizzle 複数ラウンドと特性化 (PF-09 / PF-11)',
 })
 
 describe('SpawnGuard.enemySpawnOk 追加観点 (ES-02 / ES-03)', () => {
-  it('ES-02: 単独候補はプレイエリア全幅・落下速度の両極 (100 / 200) でも常にスポーンできる', () => {
+  it('ES-02: 単独候補はプレイエリア全幅・初速の両極 (400 / 500) でも常に打ち上げできる', () => {
     const guard = new SpawnGuard()
     for (let x = 60; x <= 800; x += 37) {
-      for (const vy of [100, 200]) {
+      for (const vy of [-400, -500]) {
         expect(guard.enemySpawnOk(x, vy, [])).toBe(true)
       }
     }
   })
 
-  it('ES-03: 同じ列でも前方をより速い敵が落下中なら候補は追いつかずスポーンできる', () => {
+  it('ES-03: 同じ列でも既存の玉が開花直前なら候補と寄与が重ならず打ち上げできる', () => {
     const guard = new SpawnGuard()
-    const ahead = enemy(430, 300, 200)
-    expect(guard.enemySpawnOk(430, 100, [ahead])).toBe(true)
+    const ahead = enemy(430, 300, -450, 100)
+    expect(guard.enemySpawnOk(430, -450, [ahead])).toBe(true)
   })
 })
 
