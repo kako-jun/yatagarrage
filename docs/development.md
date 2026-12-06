@@ -20,7 +20,7 @@ Node.js 22 以降推奨 (CI と揃える)。
 | `npm run lint:fix` | ESLint 自動修正 |
 | `npm run format` | Prettier フォーマット |
 | `npm run format:check` | Prettier チェックのみ |
-| `npm run test` | Vitest（ユニットテスト 551 件） |
+| `npm run test` | Vitest（ユニットテスト 644 件） |
 | `npm run test:integration` | 統合テスト（実ブラウザ + テストフック、詳細は下記） |
 
 ## 統合テスト (実ブラウザ)
@@ -39,7 +39,7 @@ npm run test:integration   # ビルド → dist 配信 → Chrome 駆動 → 判
   既知パスの順で解決し、見つからなければその旨を出して失敗する
 - 依存追加なし (素の Node + CDP)。vite dev サーバーは使わず、`dist/` を
   ハーネス内の軽量静的サーバーで配信する
-- 検査は全 74 項目: 基盤の疎通確認 (スモーク 16 項目) + セーフティネットの
+- 検査は全 78 項目: 基盤の疎通確認 (スモーク 16 項目) + セーフティネットの
   順序・不発発動・トレイル除去・長期/短期ネットの射程・スポーン時ガード・
   `spawnEnemy` の引き直しを検証する INT-01〜INT-15 と、レイアウト切替
   (#28) の状態保持・経路再計画・切替時の範囲外の敵の除去を検証する
@@ -52,7 +52,9 @@ npm run test:integration   # ビルド → dist 配信 → Chrome 駆動 → 判
   INT-34〜INT-35 (#32 レビュー指摘) と、
   開幕タイムラインのランダム化 (#33) の初回スポーン窓・初弾遅延窓の
   境界 (1ms 刻み)・リスタート再抽選・安全マージンを検証する
-  INT-N / INT-D / INT-S / INT-L (`tools/integration/cases.mjs`)
+  INT-N / INT-D / INT-S / INT-L と、フッターメタ帯のシーン連動 (#41) の
+  タイトルでの表示 / game・gameover・debug での hidden / デバッグ往復での
+  再表示を検証する INT-F1〜INT-F4 (`tools/integration/cases.mjs`)
 - 所要時間の目安: ビルド込みで約 1〜2 分。
   `node tools/integration/run.mjs --skip-build` でビルドを省略すると数十秒
 - ハーネスの基盤 API とケースの書き方は `tools/integration/README.md` を参照
