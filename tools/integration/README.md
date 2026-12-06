@@ -34,10 +34,10 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
 
 - `run.mjs`: ランナー本体。基盤の疎通確認 (スモーク 16 項目) の後に
   INT ケースを呼ぶ。スモークは回帰として保持し、改変しない
-- `cases.mjs`: INT-01〜INT-35 + INT-N / INT-D / INT-S / INT-L のケース
-  本実装。セーフティネットの順序・不発発動・トレイル除去・長期/短期
-  ネットの射程・スポーン時ガード・spawnEnemy の引き直し (rng 消費数の
-  逆算) と、レイアウト切替 (#28) の状態保持・経路再計画・被弾演出進行中
+- `cases.mjs`: INT-01〜INT-35 + INT-N / INT-D / INT-S / INT-L /
+  INT-G のケース本実装。セーフティネットの順序・不発発動・トレイル
+  除去・長期/短期ネットの射程・スポーン時ガード・launchShell の
+  引き直し (rng 消費数の逆算) と、レイアウト切替 (#28) の状態保持・経路再計画・被弾演出進行中
   の切替と、被弾シネマティックの完全凍結 pair と凍結弾決定 (#32) と、
   開幕タイムラインのランダム化 (#33) の境界 (開始前に
   setRngSequence する必須順序と 1ms 刻みの遷移フレーム観測) を、
@@ -81,14 +81,22 @@ await driver.stepUntil(snap => snap.enemyBulletIds.length === 0, { description: 
 | `clearEnemyBullets()` | 実弾を全て除去 (トレイル含む)。シナリオ再構築用 |
 | `setInvincible(true)` | 被弾でシナリオが中断しないようにする |
 | `setRngSequence([...])` | スポーン抽選の乱数を数列で固定する (尽きたら最後の値を繰り返す) |
-| `spawnEnemyNow()` | 本物の `spawnEnemy` を 1 回呼ぶ。`{ spawned, rngCallsUsed }` を返す |
+| `spawnEnemyNow()` | 本物の `launchShell` を 1 回呼ぶ。`{ spawned, rngCallsUsed }` を返す |
 
-敵スポーンの試行回数の逆算: `rngCallsUsed = 1 (落下速度) + 試行回数
-(候補 x の抽選) + (成功時 2: patternId・射撃間隔)`。全試行失敗なら
+打ち上げ試行回数の逆算: `rngCallsUsed = 1 (初速 vy0) + 試行回数
+(候補 x の抽選) + (成功時 1: patternId)`。全試行失敗なら
 `spawned = false` で消費は `1 + ENEMY_SPAWN_MAX_ATTEMPTS (8)` になる。
+開花時の基準角は rng を消費しない (打ち上げ回数由来、
+`shellBaseAngle`) ため、この逆算には現れない。
 
 ## 注意
 
+- INT-G6 (長時間走行) の安全エリア確認は約 1.7 秒ごとの観測点
+  (100 フレーム × 1000/60ms) でのみ行う。観測点の合間に一時的に
+  全エリアが危険になっていても INT-G6 では検出できないため、
+  「常時安全エリアが残る」ことの担保はスポーン時ガードと
+  セーフティネットの単体テスト側が担い、INT-G6 は長時間走行で
+  観測点ごとに安全エリアが残り続けることの確認に限る
 - フック経由でもゲームルール (危険度計算・ガード判定・セーフティネット) は
   本物を通すこと。テストのためにロジックを迂回・複製しない
 - `step` の前に必ず `start()` (ticker 停止) を済ませる。実 ticker と

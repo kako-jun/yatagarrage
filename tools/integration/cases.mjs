@@ -1422,7 +1422,11 @@ export async function runIntegrationCases({ driver, server, check }) {
   )
 
   // ---- セッション Z: INT-G7 (縦向きの打ち上げ→開花通し)。
-  // 縦向きの打ち上げは (242, 767)、vy0=-400 の開花点は y ≈ 504 (中部)
+  // 縦向きの打ち上げは (242, 767)。初速・減速はプレイエリア高さ比
+  // (747/560) でスケールされるため、vy0 の rng q=0 でも実効初速は
+  // 約 -534、導火時間は横向きと同じ 1173.33ms で、開花点は
+  // y ≈ 416 (相対位置 56% = 横向きの開花帯と同じ上部〜中部。
+  // #37 レビュー question で y ≈ 504 (下段寄り) から調整した)
   await driver.open(server.baseUrl)
   await driver.setRngSequence([0, 0, 0.5, 0])
   await driver.setLayout('portrait')
@@ -1437,13 +1441,62 @@ export async function runIntegrationCases({ driver, server, check }) {
   snapshot = await driver.snapshot()
   const portraitPositions = snapshot.enemyBulletPositions
   check(
-    'INT-G7 縦向きの開花通し: portrait でも打ち上げ (2000ms) → 開花 (3174ms) が通り、弾の出現位置は開花点 (242, 約504) の近傍に収まる',
+    'INT-G7 縦向きの開花通し: portrait でも打ち上げ (2000ms) → 開花 (3174ms) が通り、弾の出現位置は開花点 (242, 約416 = 相対帯は横向きと同じ上部〜中部) の近傍に収まる',
     launchedG7 &&
       noBulletAt3173G7 &&
       snapshot.layoutId === 'portrait' &&
       portraitPositions.length > 0 &&
-      portraitPositions.every(p => p.y >= 420 && p.y <= 600 && Math.abs(p.x - 242) <= 60),
+      portraitPositions.every(p => p.y >= 330 && p.y <= 500 && Math.abs(p.x - 242) <= 60),
     `positions = ${JSON.stringify(portraitPositions)}`,
+  )
+
+  // ---- セッション Z2: INT-G9 (開花の基準角が玉ごとに変わる、
+  // #37 レビュー should-1)。パターン #6 (シングルスパイラル) を
+  // 2 玉連続で開花させ、最初期の 2 発の位置差ベクトルから各玉の
+  // 基準角を逆算し、差が黄金角 (約 2.39996 rad) になることを見る。
+  // スパイラルの発射角は offset + step × 0.36 (step=0,1,...) で、
+  // 弾は出現順に並ぶため、p1 - p0 の向き = offset + 0.18 + π/2
+  // (1 フレーム 1ms の移動量は 0.2px 級で、重力の摂動は無視できる)
+  const spiralOffsetOf = positions => {
+    const [p0, p1] = positions
+    const raw = Math.atan2(p1.y - p0.y, p1.x - p0.x) - 0.18 - Math.PI / 2
+    return ((raw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
+  }
+  await freshGame()
+  await driver.setRngSequence([0, 0.5, 0.15])
+  const spawnG9A = await driver.spawnEnemyNow()
+  await driver.step(1174, 1)
+  snapshot = await driver.snapshot()
+  const positionsG9A = snapshot.enemyBulletPositions
+  // 1 玉目の弾を消してから 2 玉目を開花させる: 残弾が 2 玉目の
+  // 開花弾と混ざったり、スポーン時ガード/不発の相互作用で開花弾が
+  // 欠けたりすると、出現順の先頭 2 発が step 0/1 でなくなり
+  // 基準角を逆算できないため
+  await driver.clearEnemyBullets()
+  await driver.setRngSequence([0, 0.5, 0.15])
+  const spawnG9B = await driver.spawnEnemyNow()
+  await driver.step(1174, 1)
+  snapshot = await driver.snapshot()
+  const positionsG9B = snapshot.enemyBulletPositions
+  const offsetG9A = positionsG9A.length >= 2 ? spiralOffsetOf(positionsG9A) : null
+  const offsetG9B = positionsG9B.length >= 2 ? spiralOffsetOf(positionsG9B) : null
+  const diffG9 =
+    offsetG9A !== null && offsetG9B !== null
+      ? ((offsetG9B - offsetG9A) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)
+      : null
+  // 発射数そのものは 14 にはならない: スパイラルの後段の弾は、
+  // 先行弾との合算でスポーン時ガード (3000ms 先読み) に拒否される
+  // ことがある (実測 12〜13 発)。先頭 2 発 (step 0/1) は単独では
+  // ブランケットを作れないため常に出るので、逆算はそちらで固定する
+  check(
+    'INT-G9 基準角の玉ごとの変化: 連続する 2 玉のスパイラル開花の基準角の差が黄金角 (約 2.40 rad) になり、毎回同じ向きでは開花しない',
+    spawnG9A.spawned === true &&
+      spawnG9B.spawned === true &&
+      positionsG9A.length >= 2 &&
+      positionsG9B.length >= 2 &&
+      diffG9 !== null &&
+      Math.abs(diffG9 - 2.39996) < 0.1,
+    `offsetA = ${offsetG9A}, offsetB = ${offsetG9B}, diff = ${diffG9}, counts = ${positionsG9A.length}/${positionsG9B.length}`,
   )
 
   // ---- セッション AA: INT-G8 (リスタートで旧玉・旧遅延予約が残らない)。
