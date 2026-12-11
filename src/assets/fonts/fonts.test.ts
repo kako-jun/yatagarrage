@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { CAPTION_FONT_FAMILY } from '../../game/displayRouting'
@@ -25,6 +26,7 @@ const oflUrl = new URL('./OFL.txt', import.meta.url)
 // 配下をそのまま dist/ へコピーするので、dist/fonts/OFL.txt になる。
 const publicOflUrl = new URL('../../../public/fonts/OFL.txt', import.meta.url)
 const cmapUrl = new URL('./cmap-codepoints.txt', import.meta.url)
+const woff2Url = new URL('./m-plus-rounded-1c-bold.woff2', import.meta.url)
 
 function readCss(): string {
   return readFileSync(cssUrl, 'utf8')
@@ -46,13 +48,49 @@ function readCmapCodePoints(): Set<number> {
     for (const token of trimmed.split(',')) {
       const part = token.trim()
       if (part === '') continue
-      const [loHex, hiHex] = part.split('-')
-      const lo = parseInt(loHex, 16)
-      const hi = hiHex === undefined ? lo : parseInt(hiHex, 16)
+      // 不正なトークンを parseInt の NaN として黙って読み飛ばすと、
+      // cmap 一覧が壊れていても総数チェック以外で検出できない。
+      // 形式が違う・範囲の大小が逆転している場合は即座に落とす。
+      const match = part.match(/^([0-9A-Fa-f]+)(?:-([0-9A-Fa-f]+))?$/)
+      if (!match) {
+        throw new Error(
+          `cmap-codepoints.txt のトークン形式が不正: "${part}" ` +
+            '(16 進数 "XXXX" または範囲 "XXXX-YYYY" でなければならない。' +
+            'README.md の再生成手順で cmap 一覧を再生成すること)'
+        )
+      }
+      const lo = parseInt(match[1], 16)
+      const hi = match[2] === undefined ? lo : parseInt(match[2], 16)
+      if (lo > hi) {
+        throw new Error(
+          `cmap-codepoints.txt の範囲が逆転している: "${part}" ` +
+            '(開始コードポイントが終了より大きい。' +
+            'README.md の再生成手順で cmap 一覧を再生成すること)'
+        )
+      }
       for (let cp = lo; cp <= hi; cp++) codePoints.add(cp)
     }
   }
   return codePoints
+}
+
+/**
+ * cmap-codepoints.txt のヘッダに固定された、同梱 WOFF2 バイナリの
+ * SHA-256 ダイジェスト (16 進・小文字) を読み取る。
+ * バイナリと cmap 一覧を同じファイルで束ねることで、フォント再生成時に
+ * 片方だけ更新される事故を検出できるようにする。
+ */
+function readPinnedFontSha256(): string {
+  const text = readFileSync(cmapUrl, 'utf8')
+  const match = text.match(/^# sha256: ([0-9a-f]{64})$/m)
+  if (!match) {
+    throw new Error(
+      'cmap-codepoints.txt のヘッダに "# sha256: <64 桁の 16 進数>" の ' +
+        '固定ダイジェストが無い。README.md の再生成手順に従い、cmap 一覧と ' +
+        '合わせて WOFF2 バイナリの SHA-256 をヘッダへ記録すること'
+    )
+  }
+  return match[1]
 }
 
 describe('同梱フォント m-plus-rounded-1c.css (#49)', () => {
@@ -123,6 +161,19 @@ describe('同梱フォントの cmap 実収録字形 (#49)', () => {
   // フォールバック混入を防ぐ。
   it('cmap 一覧の総数が実測どおり 5,649 コードポイントである', () => {
     expect(readCmapCodePoints().size).toBe(5649)
+  })
+
+  it('WOFF2 バイナリの SHA-256 が cmap 一覧ヘッダの固定ダイジェストと一致する', () => {
+    // cmap 一覧 (総数・字幕文) だけでは、バイナリを差し替えて cmap の
+    // 再生成を忘れた場合を検出できない。実バイナリのハッシュを固定値と
+    // 照合し、スナップショットを実物へ束ねる。
+    const actual = createHash('sha256').update(readFileSync(woff2Url)).digest('hex')
+    expect(
+      actual,
+      'WOFF2 バイナリが cmap-codepoints.txt ヘッダの sha256 と一致しない。' +
+        'フォントを再生成した場合は README.md の手順に従い、cmap 一覧を再生成して ' +
+        'ヘッダの sha256 も実バイナリの値へ更新すること'
+    ).toBe(readPinnedFontSha256())
   })
 
   it('字幕文 (CAPTION_FONT_SAMPLE_TEXT) の全コードポイントが cmap に実在する', () => {

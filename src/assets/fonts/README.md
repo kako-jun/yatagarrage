@@ -11,7 +11,7 @@ Regular (400) は同梱しない。
 | `m-plus-rounded-1c-bold.woff2` | M PLUS Rounded 1c Bold のサブセット (WOFF2)                                         | 988,860 bytes |
 | `m-plus-rounded-1c.css`        | `@font-face` 定義 (`font-display: swap`)                                            | —             |
 | `OFL.txt`                      | SIL Open Font License 1.1 全文 (著作権表示はフォント本体の name テーブル記載のまま) | 4,349 bytes   |
-| `cmap-codepoints.txt`          | 同梱 WOFF2 の cmap から生成した実収録コードポイント一覧 (後述)                      | —             |
+| `cmap-codepoints.txt`          | 同梱 WOFF2 の cmap から生成した実収録コードポイント一覧 (後述)。ヘッダに WOFF2 本体の SHA-256 も固定 | —             |
 
 ## ライセンスの配布同梱
 
@@ -67,11 +67,18 @@ python3 -m fontTools.subset MPLUSRounded1c-Bold.ttf \
 
 ### cmap 一覧の再生成
 
-フォントを再生成したら、`cmap-codepoints.txt` も再生成すること:
+フォントを再生成したら、`cmap-codepoints.txt` と、そのヘッダに固定した
+WOFF2 バイナリの SHA-256 ダイジェスト (`# sha256:` 行) の**両方**を
+必ず更新すること。`fonts.test.ts` は実バイナリをハッシュしてヘッダの
+固定ダイジェストと照合するため、どちらか片方だけ更新するとテストが
+落ちる (逆に、両方を更新し忘れたバイナリ差し替えもこの照合で検出する)。
 
 ```sh
 uv run --with fonttools --with brotli python3 - <<'EOF'
+import hashlib
 from fontTools.ttLib import TTFont
+font_bytes = open('m-plus-rounded-1c-bold.woff2', 'rb').read()
+print('sha256:', hashlib.sha256(font_bytes).hexdigest())
 cps = sorted(TTFont('m-plus-rounded-1c-bold.woff2').getBestCmap())
 ranges = []
 start = prev = cps[0]
@@ -90,7 +97,9 @@ EOF
 ```
 
 出力の範囲一覧を `cmap-codepoints.txt` のコメントヘッダ以下へ貼り、
-ヘッダの総数も実測値に合わせる。
+ヘッダの総数も実測値に合わせ、さらに先頭に出力される `sha256:` の値を
+ヘッダの `# sha256:` 行へ転記する (単独で確認する場合は
+`sha256sum m-plus-rounded-1c-bold.woff2` でもよい)。
 
 検証済み: 現在の字幕文 (`CAPTION_LINES` の全文字)、ひらがな・
 カタカナ・ASCII の全字形がサブセットに含まれることを fontTools で
