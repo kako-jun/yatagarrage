@@ -69,13 +69,16 @@ export const TELOP_FONT_FAMILY =
   "'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', sans-serif"
 
 /**
- * 字幕の書体 (#45): NHK の字幕放送に倣う丸ゴシック系。
+ * 字幕の書体 (#45 / #49): NHK の字幕放送に倣う丸ゴシック系。
  * 角ゴシック (テロップ) とは別系統にし、丸みで字幕らしさを出す。
- * Web フォントは読み込まず、端末に在る丸ゴシックへ寄せる
- * (無ければ角ゴシックへフォールバックする)。
+ * 先頭の M PLUS Rounded 1c は Web フォントとして同梱しており
+ * (src/assets/fonts/、読み込みは src/lib/captionFont.ts がシーン
+ * 構築前に行う)、全 OS で同じ丸字が描かれる。同梱フォントが
+ * 読めなかった場合に限り、端末の丸ゴシック→角ゴシックの順に
+ * フォールバックする。
  */
 export const CAPTION_FONT_FAMILY =
-  "'Hiragino Maru Gothic ProN', 'Hiragino Maru Gothic Pro', 'M PLUS Rounded 1c', " +
+  "'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', 'Hiragino Maru Gothic Pro', " +
   "'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif"
 
 /**

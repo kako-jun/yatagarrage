@@ -26,9 +26,9 @@ src/
 ├── main.ts                 # PixiJS Application bootstrap + Scene wiring
 ├── constants/colors.ts     # カラーパレット
 ├── types/GameState.ts      # GameState 型 + createInitialGameState
-├── lib/                    # visit-counter (訪問カウンタ) / footer-meta (フッター帯の表示切替、タイトル画面のみ)
+├── lib/                    # visit-counter (訪問カウンタ) / footer-meta (フッター帯の表示切替、タイトル画面のみ) / captionFont (字幕用同梱フォントの先行読み込み)
 ├── scenes/                 # Title / Game / GameOver / Debug + SceneManager (onSceneChange 通知)
-├── assets/                 # 生成した航空写真プレート等の画像素材
+├── assets/                 # 生成した航空写真プレート等の画像素材 / fonts (字幕用同梱 Web フォント M PLUS Rounded 1c、SIL OFL 1.1)
 └── game/                   # GravityField / Input / Trail / patterns/
                             # layout (レイアウト幾何: 向きごとの論理ビューとプレイエリア) / areas (9エリア幾何) / danger (危険度算出) / spawnGuard (安全エリア保証) / AerialBackground (背景プレート)
                             # bulletVisual (花火弾の描画) / fizzleEffect (不発フィードバック描画) / inkMeasure (スーパーのインク測定)

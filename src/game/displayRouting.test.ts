@@ -72,6 +72,14 @@ describe('字幕の定義 (#45)', () => {
     expect(TELOP_FONT_FAMILY).not.toContain('Maru Gothic')
   })
 
+  it('字幕は同梱 Web フォント (M PLUS Rounded 1c) が先頭で、全 OS で同じ丸字になる (#49)', () => {
+    expect(CAPTION_FONT_FAMILY.startsWith("'M PLUS Rounded 1c',")).toBe(true)
+    // テロップ (角ゴシック) には同梱丸ゴシックを混ぜない
+    expect(TELOP_FONT_FAMILY).not.toContain('M PLUS Rounded 1c')
+    // 同梱フォントが読めない場合の受け皿として端末の丸ゴシックが残る
+    expect(CAPTION_FONT_FAMILY).toContain('Hiragino Maru Gothic ProN')
+  })
+
   it('字幕は従来 (19px) より大きく、テロップ (24px) とも異なる大きさ', () => {
     expect(CAPTION_FONT_SIZE_PX).toBeGreaterThan(19)
     expect(CAPTION_FONT_SIZE_PX).toBe(26)

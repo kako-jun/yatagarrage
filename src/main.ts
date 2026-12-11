@@ -5,6 +5,8 @@ import { GameScene } from './scenes/GameScene'
 import { GameOverScene } from './scenes/GameOverScene'
 import { SceneManager } from './scenes/SceneManager'
 import { TitleScene } from './scenes/TitleScene'
+import './assets/fonts/m-plus-rounded-1c.css'
+import { loadCaptionFont } from './lib/captionFont'
 import { showVisitCounter } from './lib/visit-counter'
 import { syncFooterMeta } from './lib/footer-meta'
 import type { IntegrationTestHook } from './testing/integrationTestHook'
@@ -23,6 +25,13 @@ async function bootstrap(): Promise<void> {
   if (root === null) {
     throw new Error('#root が見つからない')
   }
+
+  // 字幕用丸ゴシック (同梱 Web フォント) の先行読み込み (#49)。
+  // PixiJS Text は生成・計測時にフォント未読み込みだとフォールバック
+  // 字形をテクスチャへ焼き込むため、シーン構築より前に待ち合わせる。
+  // 失敗・タイムアウト時は false が返るだけで、フォールバック書体の
+  // まま起動を続ける (loadCaptionFont は例外を出さない)
+  await loadCaptionFont()
 
   const app = new Application()
   await app.init({

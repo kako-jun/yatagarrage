@@ -1,0 +1,51 @@
+# 同梱フォント: M PLUS Rounded 1c Bold (#49)
+
+字幕 (#45) の丸ゴシックを端末非依存にするため、M PLUS Rounded 1c の
+Bold (700) を Web フォントとして同梱する。字幕は太字のみを使うため
+Regular (400) は同梱しない。
+
+## ファイル
+
+| ファイル                       | 内容                                                                                | サイズ        |
+| ------------------------------ | ----------------------------------------------------------------------------------- | ------------- |
+| `m-plus-rounded-1c-bold.woff2` | M PLUS Rounded 1c Bold のサブセット (WOFF2)                                         | 988,860 bytes |
+| `m-plus-rounded-1c.css`        | `@font-face` 定義 (`font-display: swap`)                                            | —             |
+| `OFL.txt`                      | SIL Open Font License 1.1 全文 (著作権表示はフォント本体の name テーブル記載のまま) | 4,349 bytes   |
+
+## 出典
+
+- フォント: M PLUS Rounded 1c Bold (Rounded Mplus 1c Bold)
+  - 取得元: Google Fonts が配信する正式版 TTF
+    (`https://fonts.gstatic.com/s/mplusrounded1c/v22/VdGBAYIAV6gnpUpoWwNkYvrugw9RuM064ZsK.ttf`、
+    3.4 MB、8,201 コードポイント)。M PLUS Fonts プロジェクトの
+    フォントで、ライセンスは SIL OFL 1.1 (`OFL.txt` 参照)。
+  - 著作権表示: `Copyright 2016 The Rounded M+ Project Authors.`
+
+## サブセット化
+
+フルセットのままでは 3.4 MB あるため、fontTools (`pyftsubset`) で
+WOFF2 化とサブセット化を行った。再生成コマンド:
+
+```sh
+python3 -m fontTools.subset MPLUSRounded1c-Bold.ttf \
+  --output-file=m-plus-rounded-1c-bold.woff2 \
+  --flavor=woff2 \
+  --layout-features='*' \
+  --unicodes="U+0020-007E,U+00A0-00FF,U+2000-206F,U+2190-21FF,U+3000-30FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FF00-FFEF"
+```
+
+収録範囲 (サブセット後 5,649 コードポイント):
+
+- 基本ラテン文字・数字・記号 (U+0020-007E)、ラテン補足 (U+00A0-00FF)
+- 一般句読点 (U+2000-206F)、矢印 (U+2190-21FF)
+- CJK 記号・句読点、ひらがな、カタカナ (U+3000-30FF)
+- CJK 漢字: 拡張 A (U+3400-4DBF)、統一漢字 (U+4E00-9FFF)、互換漢字 (U+F900-FAFF)
+- 全角形 (U+FF00-FFEF)
+
+検証済み: 現在の字幕文 (`CAPTION_LINES` の全文字)、ひらがな・
+カタカナ・ASCII の全字形がサブセットに含まれることを fontTools で
+確認した。範囲外の字形 (キリル文字・ギリシャ文字の一部記号等、
+元フォントの 8,201 中 2,552 コードポイント) が字幕文に現れた場合は、
+ブラウザが字形単位で `CAPTION_FONT_FAMILY` の後続フォントへ
+フォールバックする (表示が欠けることはない)。字幕文へ範囲外の
+文字を足すときは、この範囲の見直しが必要。
