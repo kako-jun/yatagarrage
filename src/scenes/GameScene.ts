@@ -696,6 +696,9 @@ hitCinematicFrozenBulletId: this.hitCinematic?.frozenBulletId ?? null,
 hitCinematicFrozenPhaseMs: this.hitCinematic?.frozenPhaseMs ?? null,
 hitCinematicElapsedRealMs: this.hitCinematic?.elapsedRealMs ?? null,
 hitDartMode: this.hitDartPlan?.mode ?? null,
+// #43: トランジット露出の開始時刻そのまま (state が無ければ null)。
+// initWithState のリセットを INT-T4 が直接観測するための項目
+transitDangerSince: state?.transitDangerSince ?? null,
 trailPointCounts: (() => {
 const counts: Record<string, number> = {}
 for (const [id, count] of this.trailLayer.pointCounts()) {
@@ -756,6 +759,13 @@ return value
 rngCallCount: () => rngCalls,
 selectAreaByIndex: index => {
 this.selectArea(index)
+},
+// #43 (INT-T4): 現在の live state そのものを本物の initWithState へ
+// 通し直す。復元 state のように transitDangerSince を持ち込んだ
+// state でもリセットが効くことを守るための駆動
+reinitWithCurrentState: () => {
+if (!this.state) return
+this.initWithState(this.state)
 },
 }
 }
