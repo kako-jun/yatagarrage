@@ -63,11 +63,12 @@ import { captionBandRect, CAPTION_BAND_HEIGHT_PX } from '../game/newsCaption'
 import {
   buildTickerSetText,
   CAPTION_FONT_FAMILY,
-  CAPTION_FONT_SIZE_PX,
+  captionFontSizePx,
   CAPTION_LINES,
   pushTickerEvent,
   routeDisplayEvent,
   TELOP_FONT_FAMILY,
+  tickerPhaseAfterRebuild,
   type DisplayEvent,
 } from '../game/displayRouting'
 import {
@@ -164,7 +165,9 @@ const LIVE_BADGE_RIGHT_MARGIN = 10
  * (CAPTION_FONT_FAMILY) にして見た目でも役割を分ける (#45)。
  * 文字サイズは画面高 600 に対する比率で設計した (実在の放送テロップの
  * 実測比率に基づく):
- * 上部テロップ 24px (4.0%) / 字幕 26px (4.3%、#45 で NHK 字幕に寄せて拡大) /
+ * 上部テロップ 24px (4.0%) / 字幕 最大 26px (4.3%、#45 で NHK 字幕に
+ * 寄せて拡大。実効サイズはレイアウトごとに displayRouting の
+ * captionFontSizePx がビューに収まる大きさへ落とす) /
  * ティッカー 17px (2.8%) / L 字側帯 13〜16px (2.2〜2.7%)。
  */
 const NEWS_FONT_FAMILY = TELOP_FONT_FAMILY
@@ -209,6 +212,13 @@ private liveBadge!: Graphics
 private liveBadgeText!: Text
 private tickerText!: Text
 private tickerCopyWidth = 0
+/**
+ * ティッカーのスクロール位相 (px、#45 レビュー対応)。オフセットは
+ * (位相 + 経過時刻 * 速度) % 1 セット幅 で決め、文字列を組み直す
+ * たびに displayRouting.tickerPhaseAfterRebuild で位相を付け替えて
+ * 組み直しの瞬間のオフセットを保つ (refreshTickerText 参照)
+ */
+private tickerPhasePx = 0
 /**
  * ティッカーへ流す直近の事象項目 (#45)。表示専用のシーン側状態で、
  * initWithState で空に戻す。項目の保持規則は displayRouting 側の
@@ -397,6 +407,14 @@ this.worldLayer.scale.set(1)
 this.worldLayer.position.set(0, 0)
 state.newsPriority = null
 this.tickerEventItems = []
+// 前のゲームの事象項目が新しいゲームへ漏れないよう、表示文字列も
+// ここで組み直す (#45 レビュー対応)。あわせて位相と幅をリセットし、
+// ティッカーは新しいゲームでは先頭から流れ始める。tickerText は
+// コンストラクタの buildUI で生成済みのため、この時点で安全に呼べる
+// (refreshTickerText 側にも未生成時のガードがある)
+this.tickerPhasePx = 0
+this.tickerCopyWidth = 0
+this.refreshTickerText()
 this.newsShown = ''
 this.captionShown = ''
 this.captionVisible = false
@@ -1186,7 +1204,10 @@ this.captionText = new Text({
 text: '',
 style: {
 fontFamily: CAPTION_FONT_FAMILY,
-fontSize: CAPTION_FONT_SIZE_PX,
+// 実効サイズはレイアウトごと: 横向きは上限の 26px、縦向きは最長文が
+// ビュー幅に収まる大きさ (captionFontSizePx が中心基準で導出する)。
+// 帯の高さ (46px) はどちらのサイズより大きいため不変条件は保たれる
+fontSize: captionFontSizePx(viewW, layout.playAreaCenterX),
 fill: 0xffffff,
 fontWeight: 'bold',
 align: 'center',
@@ -1283,14 +1304,28 @@ this.state.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 
 /**
  * ティッカーの表示文字列を現在の事象項目で組み直す (#45)。
- * スクロール位置は経過時間から導くため、組み直しても位置は連続する
- * (その時刻に流れている項目が差し替わるだけ)。
+ * オフセットは (位相 + 経過時刻 * 速度) % 1 セット幅 で決まる。
+ * 組み直しで 1 セット幅が変わると剰余が跳んでしまうため、組み直しの
+ * 瞬間のオフセットを新しい幅でも保つよう、位相を
+ * tickerPhaseAfterRebuild で付け替える。これにより組み直しの前後で
+ * tickerText.x は連続する (その位置に流れている項目自体は、新しい
+ * 事象が先頭へ差し込まれる分だけ差し替わる)。
  */
 private refreshTickerText(): void {
 if (!this.tickerText) return
+const elapsedScrollPx = ((this.state?.elapsedMs ?? 0) / 1000) * TICKER_SPEED_PX
+const currentOffsetPx =
+this.tickerCopyWidth > 0
+? (this.tickerPhasePx + elapsedScrollPx) % this.tickerCopyWidth
+: 0
 const tickerOneSet = buildTickerSetText(this.tickerEventItems)
 this.tickerText.text = tickerOneSet
 this.tickerCopyWidth = this.tickerText.width
+this.tickerPhasePx = tickerPhaseAfterRebuild(
+currentOffsetPx,
+elapsedScrollPx,
+this.tickerCopyWidth,
+)
 this.tickerText.text = tickerOneSet.repeat(3)
 }
 
@@ -1460,9 +1495,10 @@ this.setNewsSuper(text)
 }
 if (text !== '') this.refineNewsCentering()
 
-// ティッカー: 経過時間からオフセットを決め、1 セット分で循環させる
+// ティッカー: 位相 + 経過時間からオフセットを決め、1 セット分で
+// 循環させる。位相は refreshTickerText が組み直しのたびに付け替える
 if (this.tickerCopyWidth > 0) {
-const offset = ((now / 1000) * TICKER_SPEED_PX) % this.tickerCopyWidth
+const offset = (this.tickerPhasePx + (now / 1000) * TICKER_SPEED_PX) % this.tickerCopyWidth
 this.tickerText.x = this.tickerLeft - offset
 }
 

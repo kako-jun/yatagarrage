@@ -18,8 +18,17 @@
  * (直近のティッカー事象など) は持たない。
  */
 
+import { CAPTION_BAND_HORIZONTAL_PADDING_PX } from './newsCaption'
+
 /** 表示先の 3 役割 */
 export type DisplayTarget = 'telop' | 'ticker' | 'caption'
+
+/**
+ * 事象の振り分け先。字幕 (caption) は実況・解説の言葉専用であり、
+ * 事象は字幕へ振り分けないため、DisplayTarget から caption を除いた
+ * ものが振り分け先の型になる
+ */
+export type DisplayRoutingTarget = Exclude<DisplayTarget, 'caption'>
 
 /**
  * ゲーム内で起き、どこかの表示へ流れる事象。
@@ -33,8 +42,8 @@ export type DisplayEvent =
   | { kind: 'longMove'; bonus: number }
 
 export type DisplayRouting =
-  | { target: 'telop'; text: string; durationMs: number }
-  | { target: 'ticker'; text: string }
+  | { target: Extract<DisplayRoutingTarget, 'telop'>; text: string; durationMs: number }
+  | { target: Extract<DisplayRoutingTarget, 'ticker'>; text: string }
 
 /**
  * 事象 → 表示先の振り分け (純粋関数)。
@@ -70,9 +79,11 @@ export const CAPTION_FONT_FAMILY =
   "'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif"
 
 /**
- * 字幕の文字サイズ (px、#45)。従来の 19px では NHK の字幕より小さく
- * 見えたため、画面高 600 に対する比率で 26px (約 4.3%) へ拡大した。
+ * 字幕の文字サイズの上限 (px、#45)。従来の 19px では NHK の字幕より
+ * 小さく見えたため、画面高 600 に対する比率で 26px (約 4.3%) へ拡大した。
  * テロップ (24px) とも異なる大きさにして役割の差を付ける。
+ * 実際に使う大きさはレイアウトごとに captionFontSizePx が決める
+ * (横向きではこの上限 26px、縦向きではビューに収まる大きさへ落とす)。
  */
 export const CAPTION_FONT_SIZE_PX = 26
 
@@ -90,6 +101,32 @@ export const CAPTION_LINES = [
   { text: '八咫烏の三本足は過去・現在・未来を掴むと言われます', speaker: 'kaisetsu' },
   { text: '打ち上げ玉は開花の瞬間に最も明るく輝きます', speaker: 'kaisetsu' },
 ] as const
+
+/**
+ * レイアウトごとの字幕の実効文字サイズ (px、純粋関数、#45 レビュー対応)。
+ *
+ * 字幕は全角文字主体で、1 字の送り幅は約 1em (= 文字サイズ) と見積もれる。
+ * 最も長い字幕文が「帯幅 (テキスト幅 + 左右余白) ごと」字幕中心の周りに
+ * 収まる最大の大きさを返す:
+ *
+ * - 字幕はレイアウトの映像エリア中心 (centerX) を中心に置かれるため、
+ *   使える幅はビュー幅そのものではなく、中心から近い方の端までの
+ *   距離の 2 倍 (2 * min(centerX, viewWidth - centerX)) である。
+ *   これを満たせば帯もテキストもビューの左右端からはみ出さない。
+ * - 帯幅 = 最長文の字数 * サイズ + CAPTION_BAND_HORIZONTAL_PADDING_PX が
+ *   使える幅以下になる最大の整数サイズを選び、上限
+ *   CAPTION_FONT_SIZE_PX (26) で頭打ちにする。横向き (800・中心 430)
+ *   では上限の 26px がそのまま使え、縦向き (450・中心 242) では
+ *   最長文 (25 字) から 15px になる。
+ * - 退化した入力 (使える幅が余白以下など) でも Text に渡せるよう、
+ *   戻り値は最低 1 に丸める。
+ */
+export function captionFontSizePx(viewWidth: number, centerX: number): number {
+  const longestChars = Math.max(...CAPTION_LINES.map(line => line.text.length))
+  const availableWidth = 2 * Math.min(centerX, viewWidth - centerX)
+  const fit = Math.floor((availableWidth - CAPTION_BAND_HORIZONTAL_PADDING_PX) / longestChars)
+  return Math.max(1, Math.min(CAPTION_FONT_SIZE_PX, fit))
+}
 
 /** L 字下帯ティッカーの定常項目: 会場情報の羅列 */
 export const TICKER_ITEMS = [
@@ -127,4 +164,33 @@ export function buildTickerItems(recentEvents: readonly string[]): string[] {
 /** ティッカー 1 セット分の表示文字列 (末尾にも区切りを付けて循環させる) */
 export function buildTickerSetText(recentEvents: readonly string[]): string {
   return buildTickerItems(recentEvents).join(TICKER_SEPARATOR) + TICKER_SEPARATOR
+}
+
+/**
+ * ティッカー文字列の組み直し後もスクロール位置を連続させるための
+ * 位相の付け替え (純粋関数、#45 レビュー対応)。
+ *
+ * スクロールオフセットは offset(経過) = (位相 + 経過スクロール量) %
+ * 1 セット幅 で決まる。組み直しで 1 セット幅が変わると、同じ経過量でも
+ * 剰余が跳んで表示位置が不連続になる。そこで組み直しの瞬間に
+ * 「新しい幅でも同じオフセットになる位相」を保存し直す:
+ * (位相' + 経過量) % 新幅 = 組み直し直前のオフセット % 新幅。
+ * 旧幅が新しい幅より大きい場合、直前のオフセットは新幅で割った剰余に
+ * 丸まる (1 セット内に同じ文字列は循環しているため、剰余が同じなら
+ * 見た目の位置は同じになる)。
+ *
+ * - currentOffsetPx: 組み直し直前のオフセット (px、0 以上)
+ * - elapsedScrollPx: これまでの経過スクロール量 (px、時刻 * 速度)
+ * - newCopyWidthPx: 組み直し後の 1 セット幅 (px)。0 以下のときは
+ *   循環できないため位相は 0 に戻す
+ * 戻り値は [0, newCopyWidthPx) の範囲に収まる。
+ */
+export function tickerPhaseAfterRebuild(
+  currentOffsetPx: number,
+  elapsedScrollPx: number,
+  newCopyWidthPx: number,
+): number {
+  if (!(newCopyWidthPx > 0)) return 0
+  const phase = (currentOffsetPx - elapsedScrollPx) % newCopyWidthPx
+  return phase < 0 ? phase + newCopyWidthPx : phase
 }
