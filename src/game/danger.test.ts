@@ -357,7 +357,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
     expect(result.playerHit).toBe(false)
   })
 
-  it('TC-D6: 移動中の呼び出しは冪等で、結果を繰り返し入力しても状態が進まない', () => {
+  it('TC-D6: 移動中の呼び出しは露出開始時刻を除き冪等で、結果を繰り返し入力しても他の状態が進まない', () => {
     const prev: DangerTracking = {
       redSince: [null, null, null, null, 100, null, null, null, null],
       redEpisodeActive: true,

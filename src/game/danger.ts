@@ -148,7 +148,7 @@ export type DangerUpdate = DangerTracking & {
  *   再赤化した場合は、再赤化フレームから猶予が始まる
  * - 移動中 (inTransit = true、エリア間トランジット) は原則として
  *   当たり判定を行わない: 通常の滞留タイマー (redSince) の蓄積・
- *   エピソードの進行は凍結する。経路が赤セルや弾を横切っても被弾せず、
+ *   エピソードの進行は凍結する。経路が赤セルや弾を横切っても通常は被弾せず、
  *   移動中に通過したセルに滞留時間も残らない。ただし凍結中も「安全の観測」だけは
  *   反映する: そのフレームで危険でないエリアの redSince は null に
  *   なり、エポックが破棄される (#27)。そのためトランジット中に
@@ -216,7 +216,9 @@ export function updateDangerTracking(
       redEpisodeActive: prev.redEpisodeActive,
       redEpisodeStartArea: prev.redEpisodeStartArea,
       redEpisodeMoved: prev.redEpisodeMoved,
-      // 被弾時は露出開始時刻を保持する (着座側の redSince と同じ扱い)
+      // 露出中 (今いるエリアが危険で無敵でない) の全フレームで露出開始
+      // 時刻を返し、それ以外は null。被弾フレームでも開始時刻は変更せず
+      // そのまま保持する (着座側の redSince と同じ扱い)
       transitDangerSince,
       playerHit,
       escapeCompleted: false,
