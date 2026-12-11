@@ -26,4 +26,22 @@ describe('GameScene の表示データ参照 (#45 回帰ガード)', () => {
     const source = readFileSync(new URL('./GameScene.ts', import.meta.url), 'utf8')
     expect(source).not.toContain('NEWS_ITEMS')
   })
+
+  it('initWithState はティッカー事象のリセット後に表示文字列を組み直す (#45 レビュー対応)', () => {
+    // GameScene は happy-dom ではインスタンス化できないため、開始/リトライで
+    // 前のゲームの事象項目が漏れないことは、initWithState 内の処理順序で担保する:
+    // リセット → 位相リセット → refreshTickerText の順で現れること
+    const source = readFileSync(new URL('./GameScene.ts', import.meta.url), 'utf8')
+    const initStart = source.indexOf('initWithState(state: GameState)')
+    const initEnd = source.indexOf("showDisplayEvent({ kind: 'crowAppeared' })", initStart)
+    expect(initStart).toBeGreaterThanOrEqual(0)
+    expect(initEnd).toBeGreaterThan(initStart)
+    const initBody = source.slice(initStart, initEnd)
+    const resetAt = initBody.indexOf('this.tickerEventItems = []')
+    const phaseAt = initBody.indexOf('this.tickerPhasePx = 0')
+    const refreshAt = initBody.indexOf('this.refreshTickerText()')
+    expect(resetAt).toBeGreaterThanOrEqual(0)
+    expect(phaseAt).toBeGreaterThan(resetAt)
+    expect(refreshAt).toBeGreaterThan(phaseAt)
+  })
 })

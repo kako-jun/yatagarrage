@@ -1,18 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   buildTickerItems,
   buildTickerSetText,
   CAPTION_FONT_FAMILY,
   CAPTION_FONT_SIZE_PX,
+  captionFontSizePx,
   CAPTION_LINES,
   pushTickerEvent,
   routeDisplayEvent,
   TELOP_FONT_FAMILY,
+  tickerPhaseAfterRebuild,
   TICKER_EVENT_LIMIT,
   TICKER_ITEMS,
   TICKER_SEPARATOR,
   type DisplayEvent,
+  type DisplayRoutingTarget,
 } from './displayRouting'
+import { LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
+import { CAPTION_BAND_HORIZONTAL_PADDING_PX } from './newsCaption'
 
 describe('routeDisplayEvent (事象 → 3 表示の振り分け: #45)', () => {
   it('八咫烏の出現は大きな事象としてテロップへ行く', () => {
@@ -338,5 +343,126 @@ describe('表示文全体の内容ガード (#45 回帰ガード)', () => {
         expect(tickerAll).not.toContain(line)
       }
     }
+  })
+})
+
+describe('captionFontSizePx (レイアウトごとの字幕実効サイズ: #45 レビュー対応)', () => {
+  const longestChars = Math.max(...CAPTION_LINES.map(line => line.text.length))
+
+  it('最長文は 25 字 (以下の具体値の前提)', () => {
+    expect(longestChars).toBe(25)
+  })
+
+  it('横向き (ビュー幅 800・中心 430) では上限の 26px がそのまま使える', () => {
+    expect(
+      captionFontSizePx(LANDSCAPE_LAYOUT.viewWidth, LANDSCAPE_LAYOUT.playAreaCenterX),
+    ).toBe(CAPTION_FONT_SIZE_PX)
+    expect(captionFontSizePx(800, 430)).toBe(26)
+  })
+
+  it('縦向き (ビュー幅 450・中心 242) では最長文が収まる 15px になる', () => {
+    // 使える幅 = 2 * min(242, 450 - 242) = 416、(416 - 36) / 25 = 15.2 → 15
+    expect(captionFontSizePx(PORTRAIT_LAYOUT.viewWidth, PORTRAIT_LAYOUT.playAreaCenterX)).toBe(15)
+    expect(captionFontSizePx(450, 242)).toBe(15)
+  })
+
+  it('両レイアウトで推定帯幅 (最長文字数 × 実効サイズ + 帯余白) がビュー幅に収まる', () => {
+    for (const layout of [LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT]) {
+      const size = captionFontSizePx(layout.viewWidth, layout.playAreaCenterX)
+      const estimatedBandWidth = longestChars * size + CAPTION_BAND_HORIZONTAL_PADDING_PX
+      expect(estimatedBandWidth).toBeLessThanOrEqual(layout.viewWidth)
+      // 字幕は中心基準で置かれるため、近い方の端までの幅にも収まること
+      const aroundCenter = 2 * Math.min(layout.playAreaCenterX, layout.viewWidth - layout.playAreaCenterX)
+      expect(estimatedBandWidth).toBeLessThanOrEqual(aroundCenter)
+      // 実効サイズは「次に大きいサイズでは収まらない」最大値であること
+      // (上限 26px で頭打ちの横向きは除く)
+      if (size < CAPTION_FONT_SIZE_PX) {
+        expect(longestChars * (size + 1) + CAPTION_BAND_HORIZONTAL_PADDING_PX).toBeGreaterThan(
+          aroundCenter,
+        )
+      }
+    }
+  })
+
+  it('境界: 上限ちょうど (使える幅 686 = 25 字 × 26px + 余白 36) で 26px、2px 狭いと 25px', () => {
+    expect(captionFontSizePx(686, 343)).toBe(26)
+    expect(captionFontSizePx(684, 342)).toBe(25)
+  })
+
+  it('境界: 割り切れる幅 (使える幅 536 = 25 字 × 20px + 余白 36) で 20px、2px 狭いと 19px', () => {
+    expect(captionFontSizePx(536, 268)).toBe(20)
+    expect(captionFontSizePx(534, 267)).toBe(19)
+  })
+
+  it('中心が端へ寄るほど使える幅が狭まり、サイズが落ちる', () => {
+    // 中心 100 (ビュー幅 800): 使える幅 200、(200 - 36) / 25 = 6.56 → 6
+    expect(captionFontSizePx(800, 100)).toBe(6)
+    expect(captionFontSizePx(800, 400)).toBe(CAPTION_FONT_SIZE_PX)
+  })
+
+  it('退化した入力 (幅 0・中心が範囲外) でも最低 1 を返す', () => {
+    expect(captionFontSizePx(0, 0)).toBe(1)
+    expect(captionFontSizePx(450, 500)).toBe(1)
+    expect(captionFontSizePx(-100, -50)).toBe(1)
+  })
+})
+
+describe('tickerPhaseAfterRebuild (ティッカー位相の付け替え: #45 レビュー対応)', () => {
+  // 付け替え後の位相で組み直しの瞬間のオフセットを再現できるか
+  const offsetAfter = (current: number, elapsed: number, newWidth: number): number => {
+    const phase = tickerPhaseAfterRebuild(current, elapsed, newWidth)
+    return (phase + elapsed) % newWidth
+  }
+
+  it('組み直し直前のオフセットが 0 のとき、組み直し後も 0 から続く', () => {
+    expect(offsetAfter(0, 1234, 500)).toBe(0)
+    expect(offsetAfter(0, 0, 500)).toBe(0)
+  })
+
+  it('オフセットが幅の直前 (境界) でもその位置から続く', () => {
+    expect(offsetAfter(499, 0, 500)).toBe(499)
+    expect(offsetAfter(499, 7200, 500)).toBe(499)
+  })
+
+  it('経過量 0 では位相はオフセットそのもの (新幅で割った剰余)', () => {
+    expect(tickerPhaseAfterRebuild(300, 0, 500)).toBe(300)
+    expect(tickerPhaseAfterRebuild(500, 0, 500)).toBe(0)
+  })
+
+  it('新幅が旧幅より大きい場合もオフセットが連続する', () => {
+    // 旧幅 200 でオフセット 100、新幅 2000 へ広がっても 100 のまま
+    expect(offsetAfter(100, 1234.5, 2000)).toBeCloseTo(100)
+  })
+
+  it('新幅が旧幅より小さい場合、オフセットは新幅の剰余へ丸まって続く', () => {
+    // 旧幅 2000 でオフセット 1500、新幅 400 では 1500 % 400 = 300
+    expect(offsetAfter(1500, 260, 400)).toBe(300)
+  })
+
+  it('新幅が 0 以下では循環できないため位相は 0', () => {
+    expect(tickerPhaseAfterRebuild(100, 50, 0)).toBe(0)
+    expect(tickerPhaseAfterRebuild(100, 50, -10)).toBe(0)
+  })
+
+  it('戻り値は常に [0, 新幅) の範囲に収まる', () => {
+    const cases: Array<[number, number, number]> = [
+      [0, 0, 500],
+      [499, 7200, 500],
+      [1500, 260, 400],
+      [100, 1234.5, 2000],
+      [12345, 98765, 777],
+    ]
+    for (const [current, elapsed, newWidth] of cases) {
+      const phase = tickerPhaseAfterRebuild(current, elapsed, newWidth)
+      expect(phase).toBeGreaterThanOrEqual(0)
+      expect(phase).toBeLessThan(newWidth)
+      expect(offsetAfter(current, elapsed, newWidth)).toBeCloseTo(current % newWidth)
+    }
+  })
+})
+
+describe('DisplayRoutingTarget (振り分け先の型: #45 レビュー対応)', () => {
+  it('振り分け先は telop / ticker のみで、caption を含まない (型レベル)', () => {
+    expectTypeOf<DisplayRoutingTarget>().toEqualTypeOf<'telop' | 'ticker'>()
   })
 })

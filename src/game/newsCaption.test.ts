@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CAPTION_FONT_SIZE_PX } from './displayRouting'
+import { CAPTION_FONT_SIZE_PX, captionFontSizePx } from './displayRouting'
+import { LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT } from './layout'
 import {
   captionBandRect,
   CAPTION_BAND_BOTTOM_MARGIN_PX,
@@ -48,6 +49,20 @@ describe('字幕帯と字幕フォントの跨モジュール不変条件 (#45 �
     for (const playAreaBottom of [560, 600, 800]) {
       const rect = captionBandRect(430, 200, playAreaBottom)
       expect(rect.y + rect.height / 2).toBe(playAreaBottom - 29)
+    }
+  })
+
+  it('帯の高さは両レイアウトの実効フォントサイズより大きい (#45 レビュー対応)', () => {
+    for (const layout of [LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT]) {
+      const effective = captionFontSizePx(layout.viewWidth, layout.playAreaCenterX)
+      expect(CAPTION_BAND_HEIGHT_PX).toBeGreaterThan(effective)
+    }
+  })
+
+  it('帯の中心 y の不変条件はレイアウトごとの下端 (560 / 747) でも保たれる', () => {
+    for (const layout of [LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT]) {
+      const rect = captionBandRect(layout.playAreaCenterX, 200, layout.playArea.bottom)
+      expect(rect.y + rect.height / 2).toBe(layout.playArea.bottom - 29)
     }
   })
 })
