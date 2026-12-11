@@ -35,6 +35,8 @@ export function redGraceProgress(
   graceMs: number = RED_GRACE_MS,
 ): number {
   if (redSince === null) return 0
+  // 猶予が 0 以下ならエポック開始時点で猶予切れとする (NaN も防ぐ)
+  if (graceMs <= 0) return nowMs >= redSince ? 1 : 0
   return Math.min(1, Math.max(0, (nowMs - redSince) / graceMs))
 }
 
