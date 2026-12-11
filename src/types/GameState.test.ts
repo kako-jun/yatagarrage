@@ -296,3 +296,20 @@ describe('advanceShell (#37 レビュー nit-1)', () => {
     expect(r.y).toBeGreaterThan(317.17)
   })
 })
+
+describe('newsPriority の状態形状 (#45)', () => {
+  it('newsPriority は初期 null で、{text, until} は JSON 往復しても失われない', () => {
+    const state = createInitialGameState()
+    expect(state.newsPriority).toBeNull()
+    state.newsPriority = { text: '八咫烏\n会場上空に出現', until: 3500 }
+    const roundTripped = JSON.parse(JSON.stringify(state)) as typeof state
+    expect(roundTripped).toEqual(state)
+    expect(roundTripped.newsPriority).toEqual({ text: '八咫烏\n会場上空に出現', until: 3500 })
+  })
+
+  it('tickerEventItems は GameState のフィールドではない (シーン側の実行時状態)', () => {
+    const state = createInitialGameState()
+    expect('tickerEventItems' in state).toBe(false)
+    expect(Object.keys(state)).not.toContain('tickerEventItems')
+  })
+})
