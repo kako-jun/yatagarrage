@@ -59,7 +59,17 @@ type Layout,
 import { bulletHitboxRadius, drawFireworkBullet } from '../game/bulletVisual'
 import { Input} from '../game/Input'
 import { measureWhiteInkBoundsX, measureWhiteInkCenterOffset } from '../game/inkMeasure'
-import { captionBandRect } from '../game/newsCaption'
+import { captionBandRect, CAPTION_BAND_HEIGHT_PX } from '../game/newsCaption'
+import {
+  buildTickerSetText,
+  CAPTION_FONT_FAMILY,
+  CAPTION_FONT_SIZE_PX,
+  CAPTION_LINES,
+  pushTickerEvent,
+  routeDisplayEvent,
+  TELOP_FONT_FAMILY,
+  type DisplayEvent,
+} from '../game/displayRouting'
 import {
 ENEMY_SPAWN_MAX_ATTEMPTS,
 FIZZLE_CHECK_INTERVAL_MS,
@@ -131,43 +141,14 @@ const SCORE_PER_SECOND = 10
 const ESCAPE_BONUS = 50
 
 /**
- * ニュース文体 (v4): 画面上部中央の文字は実況の発話ではなく「ニュース」。
- * 何が出現したか・何が起きているかを名詞句中心に端的に記す。
- * 括弧装飾 (【】・「」) や感嘆の実況口調は使わない。
- * 危険の告知 (どこが危険か) は v3 の方針通り文字では出さない。
+ * 3 表示の役割分担は #45 で整理し、定義データと振り分けは
+ * src/game/displayRouting.ts に集約した:
+ * 上部テロップ = 大きな事象専用 / 下部字幕 = 実況の言葉中心 /
+ * L 字下端ティッカー = 回数の多いテンプレ的事象を事実として流す。
  */
-const NEWS_ITEMS = [
-'花火大会\n会場上空',
-'八咫烏\n上空を飛行中',
-'花火\n打ち上げ継続中',
-'重力源\n弾道に影響',
-] as const
-
-/**
- * 実況・解説の発話は音声字幕 (クローズドキャプション) として出す (v4)。
- * テレビの字幕放送の流儀: 黒帯の上に白文字、話者が替わると黄色を使う。
- * speaker: 'play' = 実況 (白)、'kaisetsu' = 解説 (黄)
- */
-const CAPTION_LINES = [
-{ text: '八咫烏が花火の間隙を縫って飛行中です', speaker: 'play'},
-{ text: '打ち上げの間隔が少しずつ短くなってまいりました', speaker: 'play'},
-{ text: '八咫烏の三本足は過去・現在・未来を掴むと言われます', speaker: 'kaisetsu'},
-] as const
 const CAPTION_CYCLE_MS = 7000
 const CAPTION_VISIBLE_MS = 5600
 
-/** L 字下帯のティッカー: 情報の羅列を左へ流し続ける (実在のニュースティッカー準拠) */
-const TICKER_ITEMS = [
-'会場 河川敷特設会場',
-'打ち上げ予定 1万発',
-'天候 晴れ',
-'気温 24度',
-'風速 北西の風 2メートル',
-'観客 約8万人',
-'交通 会場周辺は混雑',
-'主催 花火大会実行委員会',
-] as const
-const TICKER_SEPARATOR = '　／　'
 /** ティッカー速度 (px/s)。実放送の読み取り速度 (毎秒 全角4字程度) に合わせた値 */
 const TICKER_SPEED_PX = 72
 
@@ -178,13 +159,15 @@ const LIVE_BADGE_TOP = 10
 const LIVE_BADGE_RIGHT_MARGIN = 10
 
 /**
- * ニュース枠の書体 (v4): 実在の放送テロップに倣い角ゴシック系を指定する。
+ * ニュース枠・テロップの書体: 実在の放送テロップに倣う角ゴシック系
+ * (displayRouting.TELOP_FONT_FAMILY)。字幕は別系統の丸ゴシック
+ * (CAPTION_FONT_FAMILY) にして見た目でも役割を分ける (#45)。
  * 文字サイズは画面高 600 に対する比率で設計した (実在の放送テロップの
  * 実測比率に基づく):
- * 上部ニュース 24px (4.0%) / 字幕 19px (3.2%) / ティッカー 17px (2.8%) /
- * L 字側帯 13〜16px (2.2〜2.7%)。
+ * 上部テロップ 24px (4.0%) / 字幕 26px (4.3%、#45 で NHK 字幕に寄せて拡大) /
+ * ティッカー 17px (2.8%) / L 字側帯 13〜16px (2.2〜2.7%)。
  */
-const NEWS_FONT_FAMILY = "'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', sans-serif"
+const NEWS_FONT_FAMILY = TELOP_FONT_FAMILY
 
 type ScheduledCallback = { fireAt: number; fn: () => void}
 
@@ -226,6 +209,12 @@ private liveBadge!: Graphics
 private liveBadgeText!: Text
 private tickerText!: Text
 private tickerCopyWidth = 0
+/**
+ * ティッカーへ流す直近の事象項目 (#45)。表示専用のシーン側状態で、
+ * initWithState で空に戻す。項目の保持規則は displayRouting 側の
+ * 純粋関数 (pushTickerEvent / buildTickerSetText) が担う
+ */
+private tickerEventItems: string[] = []
 /** 選択フィードバック: フラッシュ中のエリア index と表示期限 (ms) */
 private selectionFlashArea = -1
 private selectionFlashUntil = 0
@@ -407,6 +396,7 @@ this.pendingLongMove = null
 this.worldLayer.scale.set(1)
 this.worldLayer.position.set(0, 0)
 state.newsPriority = null
+this.tickerEventItems = []
 this.newsShown = ''
 this.captionShown = ''
 this.captionVisible = false
@@ -416,8 +406,8 @@ this.fizzleLayer.clear()
 this.fireworkGraphics.clear()
 this.crowGraphics.clear()
 this.updateUI()
-// 開始直後は「何が出現したか」をニュースとして短く出す
-this.setNews('八咫烏\n会場上空に出現', 3500)
+// 開始直後は「何が出現したか」を大きな事象としてテロップで短く出す (#45)
+this.showDisplayEvent({ kind: 'crowAppeared' })
 }
 
 update(ticker: Ticker): void {
@@ -900,7 +890,9 @@ this.pendingLongMove = null
 const bonus = evaluateLongMoveArrival(pending, areaFromPoint(player.x, player.y))
 if (bonus > 0) {
 this.state.score += bonus
-this.setNews(`長距離移動\n再配置ボーナス +${bonus}`, 2200)
+// 長距離移動は回数の多いテンプレ的事象: テロップではなく
+// ティッカーへ事実として流す (#45)
+this.showDisplayEvent({ kind: 'longMove', bonus })
 }
 }
 
@@ -1004,10 +996,11 @@ state.redEpisodeActive = result.redEpisodeActive
 state.redEpisodeStartArea = result.redEpisodeStartArea
 state.redEpisodeMoved = result.redEpisodeMoved
 if (result.escapeCompleted) {
-// 神回避ボーナス: 赤エピソードを被弾せずに抜けた時点で 1 回だけ付与
-// v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
+// 神回避ボーナス: 赤エピソードを被弾せずに抜けた時点で 1 回だけ付与。
+// 表示は回数の多いテンプレ的事象としてティッカーへ事実として流し、
+// テロップや字幕で連呼しない (#45)
 state.score += ESCAPE_BONUS
-this.setNews(`神回避\n離脱ボーナス +${ESCAPE_BONUS}`, 2200)
+this.showDisplayEvent({ kind: 'divineEscape', bonus: ESCAPE_BONUS })
 }
 if (result.playerHit) {
 const plan = this.hitDartPlan
@@ -1163,35 +1156,37 @@ tickerContainer.mask = tickerClip
 this.uiLayer.addChild(tickerClip)
 this.uiLayer.addChild(tickerContainer)
 
-const tickerOneSet = TICKER_ITEMS.join(TICKER_SEPARATOR) + TICKER_SEPARATOR
 this.tickerText = new Text({
-text: tickerOneSet,
+text: '',
 style: { fontFamily: NEWS_FONT_FAMILY, fontSize: 17, fill: 0xeaf2ff},
 })
 this.tickerText.anchor.set(0, 0.5)
 this.tickerText.y = area.bottom + bottomBandH / 2
-this.tickerCopyWidth = this.tickerText.width
-this.tickerText.text = tickerOneSet.repeat(3)
+// 1 セット分の文字列 (事象項目 + 定常項目) を組み、循環用に 3 セット並べる
+this.refreshTickerText()
 tickerContainer.addChild(this.tickerText)
 
-// 上部ニュース (v2 の緊急字幕の器を継承し、v4 で文体をニュースに統一):
-// 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず、可読性は太字の
-// 白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と同じ流儀)。
+// 上部テロップ (#45 で大きな事象専用に限定):
+// 画面上部中央へ白文字・複数行。背景の色付き帯は敷かず透過のまま、
+// 可読性は太字の白 + 黒の縁取りと薄い影で担保する (緊急速報の字幕と
+// 同じ流儀)。字幕 (丸ゴシック + 黒帯) とは見た目でも役割を分ける。
 // v7: 行ごとに Text を分け、各行の「インク (実際に塗られる字形) の中心」が
 // 映像エリアの左右中央 (uiCenterX = レイアウトの playAreaCenterX) に来るよう光学センタリングする。従来は複数行
 // Text の送り幅 (advance) 中心で揃えていたため、字形のインク中心が最大で
 // 約 1.5px 左に寄って見えた。実測と補正方法は setNewsSuper /
 // measureNewsInkOffset を参照。
 
-// 音声字幕 (v4): 実況・解説の発話は字幕放送の流儀で、映像領域の下部に
-// 黒帯 + 白文字 (話者が替われば黄色) で出す。上部ニュースとは別系統
+// 音声字幕: 実況・解説の発話は字幕放送の流儀で、映像領域の下部に
+// 黒帯 + 白文字 (話者が替われば黄色) で出す。上部テロップとは別系統。
+// #45: NHK の字幕に寄せて大きめの丸ゴシックにし、帯も文字に合わせて
+// 高くした (幾何は newsCaption.captionBandRect、帯の中心 = テキスト中心)
 this.captionBand = new Graphics()
 this.uiLayer.addChild(this.captionBand)
 this.captionText = new Text({
 text: '',
 style: {
-fontFamily: NEWS_FONT_FAMILY,
-fontSize: 19,
+fontFamily: CAPTION_FONT_FAMILY,
+fontSize: CAPTION_FONT_SIZE_PX,
 fill: 0xffffff,
 fontWeight: 'bold',
 align: 'center',
@@ -1199,7 +1194,7 @@ align: 'center',
 })
 this.captionText.anchor.set(0.5, 0.5)
 this.captionText.x = this.uiCenterX
-this.captionText.y = area.bottom - 24
+this.captionText.y = captionBandRect(this.uiCenterX, 0, area.bottom).y + CAPTION_BAND_HEIGHT_PX / 2
 this.uiLayer.addChild(this.captionText)
 
 // 右上の生中継バッジ: レイアウトのビュー右端基準で置く (layoutLiveBadge)
@@ -1265,13 +1260,42 @@ const current = areaFromPoint(this.state.player.x, this.state.player.y)
 this.areaText.text = `エリア: ${areaNumber(current)}`
 }
 
-private setNews(text: string, durationMs: number): void {
+/**
+ * 事象を表示へ流す入口 (#45)。表示先の振り分けは純粋関数
+ * displayRouting.routeDisplayEvent が決める:
+ * 大きな事象はテロップ、回数の多いテンプレ的事象はティッカー。
+ */
+private showDisplayEvent(event: DisplayEvent): void {
+const routing = routeDisplayEvent(event)
+if (routing.target === 'telop') {
+this.setTelop(routing.text, routing.durationMs)
+} else {
+this.tickerEventItems = pushTickerEvent(this.tickerEventItems, routing.text)
+this.refreshTickerText()
+}
+}
+
+/** 上部テロップの優先表示を設定する (大きな事象専用、#45) */
+private setTelop(text: string, durationMs: number): void {
 if (!this.state) return
 this.state.newsPriority = { text, until: this.state.elapsedMs + durationMs}
 }
 
 /**
- * 上部ニュース (スーパー) を行単位で表示する (v7)。
+ * ティッカーの表示文字列を現在の事象項目で組み直す (#45)。
+ * スクロール位置は経過時間から導くため、組み直しても位置は連続する
+ * (その時刻に流れている項目が差し替わるだけ)。
+ */
+private refreshTickerText(): void {
+if (!this.tickerText) return
+const tickerOneSet = buildTickerSetText(this.tickerEventItems)
+this.tickerText.text = tickerOneSet
+this.tickerCopyWidth = this.tickerText.width
+this.tickerText.text = tickerOneSet.repeat(3)
+}
+
+/**
+ * 上部テロップ (スーパー) を行単位で表示する (v7)。
  * 各行を独立した Text にし、行ごとに「インク中心」が映像エリアの
  * 左右中央 (uiCenterX = L 字左帯を除いた映像エリアの中心) へ来るよう
  * x を補正する (光学センタリング)。行送りは従来と同じ 33px、開始 y も
@@ -1421,19 +1445,20 @@ private updateNewsAndCaptions(): void {
 if (!this.state) return
 const now = this.state.elapsedMs
 
-// 上部ニュース: 優先項目 (出現・神回避) があればそれ、無ければ
-// 事実の短文を 6 秒ごとに切り替える
-let text: string
-if (this.state.newsPriority && now < this.state.newsPriority.until) {
-text = this.state.newsPriority.text
-} else {
-text = NEWS_ITEMS[Math.floor(now / 6000) % NEWS_ITEMS.length]
-}
+// 上部テロップ: 大きな事象の優先表示がある間だけ出す (#45)。
+// 事象が無い間はテロップ自体を消す (定常の事実文の巡回表示はやめた:
+// 定常情報はティッカーと字幕の役割)
+const text =
+this.state.newsPriority && now < this.state.newsPriority.until ? this.state.newsPriority.text : ''
 if (text!== this.newsShown) {
 this.newsShown = text
+if (text === '') {
+for (const t of this.newsLineTexts) t.visible = false
+} else {
 this.setNewsSuper(text)
 }
-this.refineNewsCentering()
+}
+if (text !== '') this.refineNewsCentering()
 
 // ティッカー: 経過時間からオフセットを決め、1 セット分で循環させる
 if (this.tickerCopyWidth > 0) {

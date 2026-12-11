@@ -10,8 +10,11 @@
  * (setLayout が captionBandRect を直接呼ぶわけではない)。
  */
 
-/** 字幕帯の高さ (px) */
-export const CAPTION_BAND_HEIGHT_PX = 36
+/**
+ * 字幕帯の高さ (px)。#45 で字幕を 26px へ拡大したのに合わせ、
+ * 文字が帯に収まる高さ (26px + 上下余白) として 46 にした
+ */
+export const CAPTION_BAND_HEIGHT_PX = 46
 /** 帯幅 = テキスト幅 + この値 (px)。左右に 18px ずつの余白になる */
 export const CAPTION_BAND_HORIZONTAL_PADDING_PX = 36
 /** 帯の下端とプレイエリア下端の間隔 (px) */
@@ -23,7 +26,7 @@ export type CaptionBandRect = { x: number; y: number; width: number; height: num
  * 字幕帯の矩形 (UI 層ローカル座標)。
  * centerX = 帯の中心 x、textWidth = 字幕テキストの実幅 (px)、
  * playAreaBottom = プレイエリアの下端 y。
- * 帯の中心 y は playAreaBottom - 24 (従来の字幕テキスト位置) に一致する。
+ * 帯の中心 y は playAreaBottom - 29 (字幕テキストの中心位置) に一致する。
  */
 export function captionBandRect(
   centerX: number,

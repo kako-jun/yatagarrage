@@ -211,7 +211,7 @@ export type GameState = {
   redEpisodeMoved: boolean
   /** 生存スコアを次に加算する時刻 (ms) */
   nextScoreAt: number
-  /** 上部ニュースの優先表示 (文言と表示期限 ms)。表示そのものはシーン側 */
+  /** 上部テロップの優先表示 (文言と表示期限 ms)。大きな事象専用 (#45)。表示そのものはシーン側 */
   newsPriority: { text: string; until: number } | null
 }
 
