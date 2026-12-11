@@ -6,6 +6,7 @@ import {
   isDangerous,
   isWarning,
   RED_GRACE_MS,
+  redGraceProgress,
   trajectoryClearance,
   updateDangerTracking,
   WARNING_THRESHOLD,
@@ -1391,5 +1392,247 @@ describe('updateDangerTracking (神回避の移動条件と被弾継続の回帰
       NO_INVINCIBLE,
     )
     expect(stillHit2.playerHit).toBe(true)
+  })
+})
+
+describe('redGraceProgress (#44)', () => {
+  const redSince = 1000
+
+  it('RG-01: redSince が null の場合は nowMs によらず 0 (デフォルト / カスタム猶予とも)', () => {
+    for (const nowMs of [0, 500, 999999]) {
+      expect(redGraceProgress(nowMs, null)).toBe(0)
+      expect(redGraceProgress(nowMs, null, 2000)).toBe(0)
+      expect(redGraceProgress(nowMs, null, 500)).toBe(0)
+    }
+  })
+
+  it('RG-02: nowMs === redSince の場合は 0', () => {
+    expect(redGraceProgress(redSince, redSince)).toBe(0)
+    expect(redGraceProgress(0, 0)).toBe(0)
+    expect(redGraceProgress(redSince, redSince, 2000)).toBe(0)
+  })
+
+  it('RG-03: redSince + 1ms では 0 より大きく 0.01 未満で、0.001 に近い (0 から伸びる)', () => {
+    const p = redGraceProgress(redSince + 1, redSince)
+    expect(p).toBeCloseTo(0.001)
+    expect(p).toBeGreaterThan(0)
+    expect(p).toBeLessThan(0.01)
+  })
+
+  it('RG-04: redSince + 500ms (デフォルト猶予) では 0.5', () => {
+    expect(redGraceProgress(redSince + 500, redSince)).toBe(0.5)
+  })
+
+  it('RG-05: redSince + 250ms では 0.25、+750ms では 0.75', () => {
+    expect(redGraceProgress(redSince + 250, redSince)).toBe(0.25)
+    expect(redGraceProgress(redSince + 750, redSince)).toBe(0.75)
+  })
+
+  it('RG-06: redSince + 333ms では 0.333 に近い', () => {
+    expect(redGraceProgress(redSince + 333, redSince)).toBeCloseTo(0.333)
+  })
+
+  it('RG-07: redSince + RED_GRACE_MS - 1 では 0.999 に近く 1 未満', () => {
+    const p = redGraceProgress(redSince + RED_GRACE_MS - 1, redSince)
+    expect(p).toBeCloseTo(0.999)
+    expect(p).toBeLessThan(1)
+  })
+
+  it('RG-08: redSince + RED_GRACE_MS ではちょうど 1', () => {
+    expect(redGraceProgress(redSince + RED_GRACE_MS, redSince)).toBe(1)
+  })
+
+  it('RG-09: redSince + RED_GRACE_MS + 1 および +10×RED_GRACE_MS では 1 にクランプされる', () => {
+    expect(redGraceProgress(redSince + RED_GRACE_MS + 1, redSince)).toBe(1)
+    expect(redGraceProgress(redSince + 10 * RED_GRACE_MS, redSince)).toBe(1)
+  })
+
+  it('RG-10: nowMs が redSince より前 (redSince - 1 / redSince - 5000) では 0 にクランプされる', () => {
+    expect(redGraceProgress(redSince - 1, redSince)).toBe(0)
+    expect(redGraceProgress(redSince - 5000, redSince)).toBe(0)
+  })
+
+  it('RG-11: カスタム graceMs が進行度に反映される', () => {
+    expect(redGraceProgress(redSince + 1000, redSince, 2000)).toBe(0.5)
+    expect(redGraceProgress(redSince + 2000, redSince, 2000)).toBe(1)
+    expect(redGraceProgress(redSince + 500, redSince, 2000)).toBe(0.25)
+    expect(redGraceProgress(redSince + 500, redSince, 500)).toBe(1)
+  })
+
+  it('RG-12: カスタム graceMs でも redSince が null なら 0、nowMs < redSince なら 0', () => {
+    expect(redGraceProgress(5000, null, 2000)).toBe(0)
+    expect(redGraceProgress(redSince - 1, redSince, 2000)).toBe(0)
+    expect(redGraceProgress(redSince - 500, redSince, 500)).toBe(0)
+  })
+
+  it.each([0, 250, 500, 999, 1000, 1500])(
+    'RG-13: 経過 %d ms ではデフォルト引数が明示 RED_GRACE_MS と一致する',
+    (elapsed) => {
+      expect(redGraceProgress(redSince + elapsed, redSince)).toBe(
+        redGraceProgress(redSince + elapsed, redSince, RED_GRACE_MS),
+      )
+    },
+  )
+
+  it('RG-14: redSince = -500、nowMs = 0 では 0.5', () => {
+    expect(redGraceProgress(0, -500)).toBe(0.5)
+  })
+
+  it('RG-15: 経過 0..2000ms (100ms 刻み) で単調に伸び、満了後は 1 で一定', () => {
+    const base = 2000
+    const values: number[] = []
+    for (let elapsed = 0; elapsed <= 2000; elapsed += 100) {
+      values.push(redGraceProgress(base + elapsed, base))
+    }
+    // 全体として非減少
+    for (let i = 1; i < values.length; i++) {
+      expect(values[i]).toBeGreaterThanOrEqual(values[i - 1])
+    }
+    // 0 < p < 1 の区間では狭義単調増加
+    for (let i = 1; i < values.length; i++) {
+      if (values[i - 1] > 0 && values[i - 1] < 1) {
+        expect(values[i]).toBeGreaterThan(values[i - 1])
+      }
+    }
+    // 満了 (elapsed >= RED_GRACE_MS) 後は 1 で一定
+    for (let elapsed = RED_GRACE_MS; elapsed <= 2000; elapsed += 100) {
+      expect(redGraceProgress(base + elapsed, base)).toBe(1)
+    }
+  })
+
+  it('RG-16: 経過 -1000..+10000ms (137ms 刻み) の全結果が [0, 1] 内で NaN にならない', () => {
+    const base = 5000
+    for (let elapsed = -1000; elapsed <= 10000; elapsed += 137) {
+      const p = redGraceProgress(base + elapsed, base)
+      expect(Number.isNaN(p)).toBe(false)
+      expect(p).toBeGreaterThanOrEqual(0)
+      expect(p).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('RG-17: 純粋関数であり、同じ引数では同一結果、異なる引数を挟んでも状態を持ち越さない', () => {
+    const first = redGraceProgress(redSince + 500, redSince)
+    expect(redGraceProgress(redSince + 500, redSince)).toBe(first)
+    // 間に異なる引数の呼び出しを挟んでも結果は変わらない
+    redGraceProgress(redSince + 999999, redSince)
+    redGraceProgress(0, null)
+    redGraceProgress(redSince + 250, redSince, 2000)
+    expect(redGraceProgress(redSince + 500, redSince)).toBe(first)
+    expect(redGraceProgress(redSince + 500, redSince)).toBe(0.5)
+  })
+
+  it('RG-18: graceMs が 0 以下ではエポック開始時点で 1、開始前は 0 で、NaN にならない', () => {
+    // graceMs = 0: 開始時刻ちょうどでも猶予切れ (1)
+    expect(redGraceProgress(redSince + 1, redSince, 0)).toBe(1)
+    expect(redGraceProgress(redSince, redSince, 0)).toBe(1)
+    expect(redGraceProgress(redSince - 1, redSince, 0)).toBe(0)
+    // graceMs が負でも同じ
+    expect(redGraceProgress(redSince + 1, redSince, -1000)).toBe(1)
+    expect(redGraceProgress(redSince, redSince, -1000)).toBe(1)
+    expect(redGraceProgress(redSince - 1, redSince, -1000)).toBe(0)
+    for (const graceMs of [0, -1000]) {
+      for (const nowMs of [redSince - 1, redSince, redSince + 1]) {
+        expect(Number.isNaN(redGraceProgress(nowMs, redSince, graceMs))).toBe(false)
+      }
+    }
+  })
+
+  it('RG-19: 進行度が 1 に達する時刻と updateDangerTracking の被弾時刻が一致する', () => {
+    const initialTracking = (): DangerTracking => ({
+      redSince: new Array<number | null>(9).fill(null),
+      redEpisodeActive: false,
+      redEpisodeStartArea: null,
+      redEpisodeMoved: false,
+      transitDangerSince: null,
+    })
+    const redAt = (playerArea: number): number[] => {
+      const scores = new Array<number>(9).fill(0)
+      scores[playerArea] = DANGER_THRESHOLD
+      return scores
+    }
+    const NO_INVINCIBLE = 0
+    const t0 = 0
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, t0, NO_INVINCIBLE)
+    expect(start.redSince[4]).toBe(t0)
+    const epoch = start.redSince[4]
+
+    // t0 + RED_GRACE_MS - 1: 進行度は 1 未満で、被弾しない
+    expect(redGraceProgress(t0 + RED_GRACE_MS - 1, epoch)).toBeLessThan(1)
+    const justBefore = updateDangerTracking(start, redAt(4), 4, t0 + RED_GRACE_MS - 1, NO_INVINCIBLE)
+    expect(justBefore.playerHit).toBe(false)
+
+    // t0 + RED_GRACE_MS: 進行度はちょうど 1 で、被弾する
+    expect(redGraceProgress(t0 + RED_GRACE_MS, epoch)).toBe(1)
+    const hit = updateDangerTracking(justBefore, redAt(4), 4, t0 + RED_GRACE_MS, NO_INVINCIBLE)
+    expect(hit.playerHit).toBe(true)
+  })
+})
+
+describe('redGraceProgress と再赤化エポックの合成 (#44)', () => {
+  const initialTracking = (): DangerTracking => ({
+    redSince: new Array<number | null>(9).fill(null),
+    redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
+    transitDangerSince: null,
+  })
+  const redAt = (area: number): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    scores[area] = DANGER_THRESHOLD
+    return scores
+  }
+  const safe = new Array<number>(9).fill(0)
+  const NO_INVINCIBLE = 0
+
+  it('RR-01: 着座中の再赤化ではバーが再赤化フレームから伸び直す', () => {
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE)
+    const subsided = updateDangerTracking(start, safe, 4, 500, NO_INVINCIBLE)
+    const reRed = updateDangerTracking(subsided, redAt(4), 4, 2000, NO_INVINCIBLE)
+    expect(reRed.redSince[4]).toBe(2000)
+    expect(redGraceProgress(2000, reRed.redSince[4])).toBe(0)
+    expect(redGraceProgress(2500, reRed.redSince[4])).toBe(0.5)
+    expect(redGraceProgress(2999, reRed.redSince[4])).toBeLessThan(1)
+    expect(redGraceProgress(3000, reRed.redSince[4])).toBe(1)
+  })
+
+  it('RR-02: トランジット中の再赤化ではバーが着地フレームから伸び始める', () => {
+    // TC-D14 と同じ経路: 赤 (t=0) → トランジット中安全化 (t=500) → 再赤化 (t=700) → 着地 (t=800)
+    const red = updateDangerTracking(initialTracking(), redAt(5), 4, 0, NO_INVINCIBLE)
+    const transitSafe = updateDangerTracking(red, safe, 5, 500, NO_INVINCIBLE, true)
+    const transitRed = updateDangerTracking(transitSafe, redAt(5), 5, 700, NO_INVINCIBLE, true)
+    const landed = updateDangerTracking(transitRed, redAt(5), 5, 800, NO_INVINCIBLE, false)
+    expect(landed.redSince[5]).toBe(800)
+    expect(redGraceProgress(800, landed.redSince[5])).toBe(0)
+    expect(redGraceProgress(1300, landed.redSince[5])).toBe(0.5)
+  })
+
+  it('RR-03: 安全化した直後は redSince が null で、バーはどの時刻でも 0', () => {
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE)
+    const subsided = updateDangerTracking(start, safe, 4, 500, NO_INVINCIBLE)
+    expect(subsided.redSince[4]).toBeNull()
+    for (const nowMs of [0, 500, 999, 5000, 999999]) {
+      expect(redGraceProgress(nowMs, subsided.redSince[4])).toBe(0)
+    }
+  })
+
+  it('RR-04: 安全フレームを挟まない連続赤ではバーは仕切り直しにならず 900ms で 0.9', () => {
+    let current: DangerTracking = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE)
+    for (const now of [100, 300, 500, 700, 900]) {
+      current = updateDangerTracking(current, redAt(4), 4, now, NO_INVINCIBLE)
+    }
+    expect(current.redSince[4]).toBe(0)
+    expect(redGraceProgress(900, current.redSince[4])).toBe(0.9)
+  })
+
+  it('RR-05: 無敵中は redSince が null のままで、バーは無敵区間を通して 0', () => {
+    const invincibleUntil = 5000
+    let current: DangerTracking = initialTracking()
+    for (const now of [0, 1000, 2500, invincibleUntil - 1]) {
+      current = updateDangerTracking(current, redAt(4), 4, now, invincibleUntil)
+      expect(current.redSince[4]).toBeNull()
+      expect(redGraceProgress(now, current.redSince[4])).toBe(0)
+    }
+    // 無敵区間の任意の時刻で評価しても 0 のまま
+    expect(redGraceProgress(invincibleUntil - 1, current.redSince[4])).toBe(0)
   })
 })
