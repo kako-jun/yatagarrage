@@ -70,6 +70,11 @@ export type IntegrationSnapshot = {
   /** 被弾ダート計画の mode ('intercept' / 'clamped' / 'burst'、計画が無ければ null) (#32) */
   hitDartMode: string | null
   /**
+   * トランジット露出の開始時刻 (state が無い / 露出が無ければ null) (#43)。
+   * initWithState のリセットを直接観測するために公開する (INT-T4)
+   */
+  transitDangerSince: number | null
+  /**
    * エンティティ id ごとのトレイル点数 (TrailLayer の内部 Map の観測)。
    * 凍結弾はシネマティック中に点が増えないことの検証用 (#32)
    */
@@ -122,6 +127,15 @@ export type GameSceneTestHook = {
    * シナリオ構築用 (#28)
    */
   selectAreaByIndex: (index: number) => void
+  /**
+   * 現在の live state オブジェクトそのものを本物の initWithState へ
+   * 通し直す (#43、INT-T4 用)。シリアライズ復元された state のように
+   * transitDangerSince 等の途中状態を持ち込んだ state に対しても
+   * initWithState がリセットを効かせることを守るための駆動で、
+   * startGame (新規 state を作る) では再現できない経路を検証する。
+   * 手作業のフィールドリセットで代用してはならない
+   */
+  reinitWithCurrentState: () => void
 }
 
 /** window に生える統合テスト用フック全体 (main.ts が組み立てる) */

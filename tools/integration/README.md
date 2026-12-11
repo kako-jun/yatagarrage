@@ -44,7 +44,13 @@ node tools/integration/run.mjs --skip-build   # dist がある場合はビルド
   打ち上げ玉の開花ライフサイクル (#37、INT-G) と、
   フッターメタ帯のシーン連動 (#41、INT-F: タイトルで表示 / game /
   gameover で hidden を DOM で直接観測し、debug 往復は実 UI の
-  クリックで遷移して hidden → 再表示を観測) を、
+  クリックで遷移して hidden → 再表示を観測) と、
+  トランジット露出 (#43、INT-T: 中段の赤エリア上空を目的地の再選択で
+  着座せず移動し続けると被弾すること、通常の 1 回の移動では被弾
+  しないこと、新ゲームで露出開始時刻が持ち越されないこと、露出を
+  蓄積した live state を initWithState へ通し直すと開始時刻が即
+  null へ戻ること (INT-T4、スナップショットの transitDangerSince で
+  直接観測する変異敏感な検証)) を、
   ページ再読込で隔離したセッション単位で検証する。ケース内のコメントに
   幾何の前提 (危険度寄与と先読みシミュレーション内の重力ドリフト) を
   残してある
@@ -75,6 +81,7 @@ await driver.stepUntil(snap => snap.enemyBulletIds.length === 0, { description: 
 | `enemyBulletPositions` | 敵弾の id と論理座標の一覧 (#32) |
 | `hitCinematicFrozenBulletId` / `hitCinematicFrozenPhaseMs` / `hitCinematicElapsedRealMs` | シネマティックの凍結弾 id・凍結位相時刻・実時間経過 (#32) |
 | `hitDartMode` / `trailPointCounts` | ダート計画の mode / エンティティごとのトレイル点数 (#32) |
+| `transitDangerSince` | トランジット露出の開始時刻 (露出が無ければ null) (#43) |
 
 シナリオ駆動:
 
@@ -86,6 +93,7 @@ await driver.stepUntil(snap => snap.enemyBulletIds.length === 0, { description: 
 | `setInvincible(true)` | 被弾でシナリオが中断しないようにする |
 | `setRngSequence([...])` | スポーン抽選の乱数を数列で固定する (尽きたら最後の値を繰り返す) |
 | `spawnEnemyNow()` | 本物の `launchShell` を 1 回呼ぶ。`{ spawned, rngCallsUsed }` を返す |
+| `reinitWithCurrentState()` | 現在の live state そのものを本物の `initWithState` へ通し直す。復元 state のように途中状態を持ち込んだ state へのリセット検証用 (#43) |
 
 打ち上げ試行回数の逆算: `rngCallsUsed = 1 (初速 vy0) + 試行回数
 (候補 x の抽選) + (成功時 1: patternId)`。全試行失敗なら

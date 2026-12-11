@@ -8,7 +8,8 @@
 // INT-G は #37: 打ち上げ玉モデルの開花ライフサイクル。
 // INT-08〜11 / INT-19 / INT-N / INT-D / INT-S / INT-L は #37 で
 // 玉モデル (打ち上げ→開花の一発完結) の前提に追随済み)
-// INT-F1〜F4 は #41: フッターメタ帯のシーン連動 (main.ts の実配線))
+// INT-F1〜F4 は #41: フッターメタ帯のシーン連動 (main.ts の実配線)、
+// INT-T1〜T4 は #43: トランジット露出の GameScene 配線)
 //
 // GameScene の「配線」を守るケース群。判定・境界・純粋性はユニット
 // (src/game/spawnGuard.test.ts 等) が担保済みなので、ここでは
@@ -1636,5 +1637,171 @@ export async function runIntegrationCases({ driver, server, check }) {
       backTitleSceneF === 'title' &&
       backTitleFooterHidden === false,
     `debug: scene = ${debugSceneF}, footerHidden = ${debugFooterHidden} / back: scene = ${backTitleSceneF}, footerHidden = ${backTitleFooterHidden}`,
+  )
+
+  // ============================================================ セッション AD
+  // INT-T1〜T4 (#43): トランジット露出の GameScene 配線。
+  // updateDangerTracking への入力スレッディング・結果の state への
+  // 書き戻し・initWithState でのリセットは GameScene 内の 3 行でしか
+  // なく、単体テスト (danger.test.ts) では守れないため、実ゲームで
+  // 「移動し続けても赤エリア上空に居続けると被弾する」ことを通す。
+  // リセットの検証は 2 段構え: INT-T3 は新ゲーム経由の振る舞い
+  // (前ゲームの露出開始時刻が残っていたら即被弾する配置で、新ゲーム
+  // では被弾しない) を見て、INT-T4 はスナップショットの
+  // transitDangerSince で開始時刻そのものを直接観測し、蓄積済みの
+  // live state を initWithState へ通し直した直後に null へ戻ることを
+  // 見る。INT-T3 だけでは守れない: startGame は createInitialGameState
+  // (初期値 null) で state を作り直すため持ち越し自体が起きず、待ち
+  // 時間の settled フレームでも settled 側が無条件に null を返すため、
+  // initWithState のリセット行を消しても INT-T3 は緑のままになる
+  //
+  // 幾何: 中段の 3 エリア (3/4/5) の中心へ静止弾を直接置くと各エリア
+  // 2.65 で赤になる。他エリアは安全なままなのでセーフティネットは
+  // 発動しない。カラスは中段を左右に往復させ、15 フレームごとに
+  // 目的地を 3 ⇄ 5 へ切り替えるため path は絶えず残り、着座しない。
+  // 静止弾は重力で流れてエリア外へ出ると赤が切れるため、切替の
+  // タイミングで弾を入れ直す (step を挟まない入れ直しなので
+  // 危険度の連続性は保たれる)。移動オフセット・蛇行の振幅を
+  // 合わせてもカラスは中段 (y = 187〜373) の外へ出ない
+  const areaIndexAt = (x, y) => {
+    const col = Math.min(
+      2,
+      Math.max(0, Math.floor((x - PLAY.left) / ((PLAY.right - PLAY.left) / 3))),
+    )
+    const row = Math.min(
+      2,
+      Math.max(0, Math.floor((y - PLAY.top) / ((PLAY.bottom - PLAY.top) / 3))),
+    )
+    return row * 3 + col
+  }
+  const refillMiddleRowDanger = async () => {
+    await driver.clearEnemyBullets()
+    await injectStaticAreas([3, 4, 5])
+  }
+  // 中段 (全エリア赤) の上空を、目的地を再選択し続けて着座せずに
+  // maxFrames フレームまで移動し続ける。被弾したらその時点で止める。
+  // 戻り値は被弾までの全観測サンプルについての集計
+  const transitOverMiddleRow = async maxFrames => {
+    await refillMiddleRowDanger()
+    let target = 3
+    await driver.selectArea(target)
+    let snap = await driver.snapshot()
+    const pathAtStart = snap.pathLength
+    let allInTransit = true
+    let allOverDanger = true
+    let movedSamples = 0
+    let prev = { x: snap.playerX, y: snap.playerY }
+    let hit = null
+    for (let elapsedFrames = 5; elapsedFrames <= maxFrames; elapsedFrames += 5) {
+      await driver.step(5)
+      snap = await driver.snapshot()
+      if (!snap.playerAlive) {
+        hit = snap
+        break
+      }
+      if (snap.pathLength === 0) allInTransit = false
+      if (!(snap.dangerScores[areaIndexAt(snap.playerX, snap.playerY)] >= 2.2)) {
+        allOverDanger = false
+      }
+      if (snap.playerX !== prev.x || snap.playerY !== prev.y) movedSamples++
+      prev = { x: snap.playerX, y: snap.playerY }
+      if (elapsedFrames % 15 === 0 && elapsedFrames < maxFrames) {
+        target = target === 3 ? 5 : 3
+        await driver.selectArea(target)
+        await refillMiddleRowDanger()
+      }
+    }
+    return { hit, snap, pathAtStart, allInTransit, allOverDanger, movedSamples }
+  }
+
+  // INT-T1: 連続トランジット露出で被弾する。被弾までの全サンプルで
+  // path が残り (着座していない)、カラスは赤エリアの上空に居て、
+  // 位置も変わり続けているため、被弾の原因は着座側の滞留ではなく
+  // トランジット露出の蓄積だけに帰属できる。被弾は露出開始
+  // (最初のフレーム) から RED_GRACE_MS = 1000ms 経過後で、敵の初回
+  // 打ち上げ (2000ms〜) より前に収まる
+  await startHitGame()
+  const transitT1 = await transitOverMiddleRow(240)
+  check(
+    'INT-T1 トランジット露出の配線: 着座せず赤エリア上空を移動し続けると RED_GRACE_MS 経過で被弾する (書き戻しが無ければ露出は蓄積しない)',
+    transitT1.hit !== null &&
+      transitT1.hit.elapsedMs >= 1000 &&
+      transitT1.hit.elapsedMs < 2000 &&
+      transitT1.pathAtStart > 0 &&
+      transitT1.allInTransit &&
+      transitT1.allOverDanger &&
+      transitT1.movedSamples >= 10,
+    `hit elapsed = ${transitT1.hit?.elapsedMs}, pathAtStart = ${transitT1.pathAtStart}, allInTransit = ${transitT1.allInTransit}, allOverDanger = ${transitT1.allOverDanger}, movedSamples = ${transitT1.movedSamples}`,
+  )
+
+  // INT-T3: リセット (initWithState) の検証。T1 のゲームは露出開始
+  // 時刻が開始直後 (~17ms) に立っている。同じシーンで新ゲームを
+  // 始め、安全なまま 1500ms 経過させてから短い (500ms) トランジット
+  // をすると、開始時刻が前ゲームから残っていた場合は経過時刻との
+  // 差が猶予を超えて最初のトランジットフレームで即被弾するはずで、
+  // リセットされていれば被弾しない。1500ms 時点では初回打ち上げ
+  // (2000ms〜) はまだ来ないため、待ち時間は安全が保証される
+  await driver.start()
+  await driver.setInvincible(false)
+  await driver.step(90)
+  const waitedT3 = await driver.snapshot()
+  const shortTransitT3 = await transitOverMiddleRow(30)
+  check(
+    'INT-T3 新ゲームで露出がリセットされる: 前ゲームで被弾した後に再開始し、安全に 1500ms 待ってから 500ms のトランジットをしても被弾しない (開始時刻の持ち越しなし)',
+    waitedT3.playerAlive &&
+      waitedT3.elapsedMs >= 1500 &&
+      waitedT3.enemyCount === 0 &&
+      shortTransitT3.hit === null &&
+      shortTransitT3.snap.playerAlive &&
+      shortTransitT3.allInTransit &&
+      shortTransitT3.allOverDanger,
+    `waited elapsed = ${waitedT3.elapsedMs}, enemyCount = ${waitedT3.enemyCount}, short hit = ${shortTransitT3.hit?.elapsedMs ?? null}, alive = ${shortTransitT3.snap.playerAlive}`,
+  )
+
+  // INT-T4: initWithState のリセット行そのものを守る変異敏感な検証。
+  // 新規ゲームで中段の赤上空を約 500ms (30 フレーム) 移動し続け、
+  // 露出開始時刻が実際に立っている (数値で、被弾はまだ) ことを
+  // スナップショットで確認してから、その live state のまま
+  // reinitWithCurrentState で本物の initWithState へ通し直す。
+  // step を挟まず直後のスナップショットで null へ戻っていることを
+  // 見るため、GameScene のリセット行を消すと蓄積済みの開始時刻が
+  // そのまま残り、この検証は落ちる (settled フレームによる
+  // 上書きにも、新規 state の初期値 null にも依存しない)
+  await startHitGame()
+  const transitT4 = await transitOverMiddleRow(30)
+  const accruedT4 = transitT4.snap
+  await driver.reinitWithCurrentState()
+  const reinitedT4 = await driver.snapshot()
+  check(
+    'INT-T4 initWithState のリセット (直接観測): 露出を蓄積した live state を initWithState へ通し直すと transitDangerSince が即 null へ戻り、プレイヤーは生存したまま',
+    typeof accruedT4.transitDangerSince === 'number' &&
+      accruedT4.playerAlive &&
+      reinitedT4.transitDangerSince === null &&
+      reinitedT4.playerAlive,
+    `accrued transitDangerSince = ${accruedT4.transitDangerSince}, alive = ${accruedT4.playerAlive} / after reinit transitDangerSince = ${reinitedT4.transitDangerSince}, alive = ${reinitedT4.playerAlive}`,
+  )
+
+  // INT-T2 (対照): 通常の 1 回のトランジットは被弾しない。中段の赤を
+  // 横切って目的地エリア 5 へ着座するまで進め、露出が猶予未満
+  // (到達は約 450ms) で終わることと、着座したエリアが実際に赤い
+  // ことを確認する (T1 の被弾が無関係な理由で起きていない担保)
+  await startHitGame()
+  await refillMiddleRowDanger()
+  await driver.selectArea(5)
+  let settledT2 = null
+  for (let frames = 0; frames < 120 && settledT2 === null; frames += 5) {
+    await driver.step(5)
+    const s = await driver.snapshot()
+    if (!s.playerAlive || s.pathLength === 0) settledT2 = s
+  }
+  check(
+    'INT-T2 対照 (通常トランジット): 赤エリアを横切る 1 回の移動では着座しても被弾せず、着座エリアは赤い',
+    settledT2 !== null &&
+      settledT2.playerAlive &&
+      settledT2.pathLength === 0 &&
+      settledT2.elapsedMs < 1000 &&
+      areaIndexAt(settledT2.playerX, settledT2.playerY) === 5 &&
+      settledT2.dangerScores[5] >= 2.2,
+    `elapsed = ${settledT2?.elapsedMs}, alive = ${settledT2?.playerAlive}, pathLength = ${settledT2?.pathLength}, danger[5] = ${settledT2?.dangerScores[5]}`,
   )
 }

@@ -126,6 +126,7 @@ describe('planHitDart (被弾ダート計画: #25 ポイント6)', () => {
       redEpisodeActive: false,
       redEpisodeStartArea: null,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     })
     // 計画を立てる経路 (毎フレーム planHitDart を呼ぶ) と立てない経路で、
     // 締切 -1ms では被弾せず締切で被弾するという結果が一致する
@@ -154,6 +155,7 @@ describe('planHitDart (被弾ダート計画: #25 ポイント6)', () => {
       redEpisodeActive: false,
       redEpisodeStartArea: null,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const redAt4 = new Array<number>(9).fill(0)
     redAt4[4] = DANGER_THRESHOLD

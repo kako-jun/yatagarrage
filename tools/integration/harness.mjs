@@ -337,6 +337,11 @@ export class GameDriver {
     )
   }
 
+  /** 現在の live state を本物の initWithState へ通し直す (#43 の INT-T4 用) */
+  async reinitWithCurrentState() {
+    await this.page.evaluate(`window.__yatagarrageTest.reinitWithCurrentState(); true`)
+  }
+
   /** 本物の selectArea でエリアを選択する (#28 の TC-L-32 用) */
   async selectArea(index) {
     await this.page.evaluate(

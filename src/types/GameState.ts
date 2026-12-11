@@ -209,6 +209,11 @@ export type GameState = {
   redEpisodeStartArea: number | null
   /** 赤エピソード中にプレイヤーがエリアを移動したか。神回避ボーナスの付与資格 */
   redEpisodeMoved: boolean
+  /**
+   * 移動中に危険なエリアの上空に居続けた連続露出の開始時刻 (ms)。
+   * 露出が無い場合は null (danger.DangerTracking.transitDangerSince と同じ意味、#43)
+   */
+  transitDangerSince: number | null
   /** 生存スコアを次に加算する時刻 (ms) */
   nextScoreAt: number
   /** 上部テロップの優先表示 (文言と表示期限 ms)。大きな事象専用 (#45)。表示そのものはシーン側 */
@@ -250,6 +255,7 @@ export const createInitialGameState = (layout: Layout = getActiveLayout()): Game
   redEpisodeActive: false,
   redEpisodeStartArea: null,
   redEpisodeMoved: false,
+  transitDangerSince: null,
   nextScoreAt: 1000,
   newsPriority: null,
 })
