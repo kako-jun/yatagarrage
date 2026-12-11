@@ -22,6 +22,22 @@ export const WARNING_THRESHOLD = DANGER_THRESHOLD * 0.55
 /** 赤エリアに居続けたら被弾になるまでの猶予 (ms) */
 export const RED_GRACE_MS = 1000
 
+/**
+ * 赤エリア猶予の進行度 (経過割合) を返す純粋関数 (#44)。
+ * redSince (現在のエポックが始まった時刻) から nowMs までの経過を
+ * graceMs で割った値で、[0, 1] にクランプする: 0 = 赤くなった直後、
+ * 1 = 猶予を使い切り被弾が確定する瞬間。エポックが無い (redSince が
+ * null の) エリアでは 0 を返す。表示専用の計算で、判定には使わない
+ */
+export function redGraceProgress(
+  nowMs: number,
+  redSince: number | null,
+  graceMs: number = RED_GRACE_MS,
+): number {
+  if (redSince === null) return 0
+  return Math.min(1, Math.max(0, (nowMs - redSince) / graceMs))
+}
+
 const PROJECTION_TIMES_S = [0.35, 0.7, 1.0] as const
 const PROXIMITY_PX = 46
 
