@@ -58,11 +58,18 @@ export async function loadCaptionFont(
     const timeout = new Promise<'timeout'>(resolve => {
       timer = setTimeout(() => resolve('timeout'), Math.max(0, timeoutMs))
     })
-    // load 側の reject は race 後でも unhandled rejection にしない
+    // load 側の reject は race 後でも unhandled rejection にしない。
+    // FontFaceSet.load は「マッチした @font-face が無い」場合も空配列で
+    // 解決する仕様なので、空配列の解決は「何も読み込めていない」として
+    // false 側 ('failed') に倒す。配列でない解決値は従来どおり読み込み
+    // 成功として扱う (テスト用の duck-typing 実装との互換のため)。
     const loading = Promise.resolve()
       .then(() => fonts.load(CAPTION_FONT_LOAD_SPEC, CAPTION_FONT_SAMPLE_TEXT))
       .then(
-        () => 'loaded' as const,
+        value =>
+          (Array.isArray(value) && value.length === 0
+            ? 'failed'
+            : 'loaded') as 'loaded' | 'failed',
         () => 'failed' as const
       )
     const result = await Promise.race([loading, timeout])

@@ -11,7 +11,7 @@ import {
 
 describe('loadCaptionFont (字幕フォントの先行読み込み: #49)', () => {
   it('読み込みが成功したら true を返し、同梱フォントを太字で字幕文つきで要求する', async () => {
-    const load = vi.fn(async () => [])
+    const load = vi.fn(async () => [{ status: 'loaded' }])
     const fonts: FontFaceSetLike = { load }
     await expect(loadCaptionFont(fonts)).resolves.toBe(true)
     expect(load).toHaveBeenCalledTimes(1)
@@ -127,7 +127,7 @@ describe('loadCaptionFont (字幕フォントの先行読み込み: #49)', () =>
   it('fake timers: 高速に成功したらタイマーが残らない (timer cleanup)', async () => {
     vi.useFakeTimers()
     try {
-      const fonts: FontFaceSetLike = { load: async () => [] }
+      const fonts: FontFaceSetLike = { load: async () => [{}] }
       await expect(loadCaptionFont(fonts)).resolves.toBe(true)
       expect(vi.getTimerCount()).toBe(0)
     } finally {
@@ -145,14 +145,13 @@ describe('loadCaptionFont (字幕フォントの先行読み込み: #49)', () =>
     await expect(loadCaptionFont(malformed)).resolves.toBe(false)
   })
 
-  // 現行セマンティクスを固定するテスト: FontFaceSet.load は「マッチした
-  // フォントが無い」場合も空配列で解決するのが仕様で、現行実装は解決した
-  // 時点で true とみなす。呼び出し側 (src/main.ts) は戻り値を起動可否に
-  // 使っていない (await するだけ) ため、この緩さは実害がない。意味を
-  // 変える場合はこのテストも意図的に更新すること。
-  it('load が空配列で解決した場合は true を返す (現行セマンティクスの固定)', async () => {
+  // FontFaceSet.load は「マッチしたフォントが無い」場合も空配列で解決
+  // するのが仕様。その場合は何も読み込めていないので false を返す
+  // (PR #50 レビュー指摘で、解決した時点で true とみなす旧セマンティ
+  // クスから変更した)。
+  it('load が空配列で解決した場合は false を返す (マッチしたフォント無し)', async () => {
     const fonts: FontFaceSetLike = { load: async () => [] }
-    await expect(loadCaptionFont(fonts)).resolves.toBe(true)
+    await expect(loadCaptionFont(fonts)).resolves.toBe(false)
   })
 
   it('負のタイムアウトでは即座に false を返す (内部で 0ms に丸められる)', async () => {
@@ -165,7 +164,7 @@ describe('loadCaptionFont (字幕フォントの先行読み込み: #49)', () =>
   // 現行挙動の固定: timeout 0 でも load 側はマイクロタスクで先に進むため、
   // 高速に成功する load は 0ms タイマー (マクロタスク) より先に解決し true。
   it('タイムアウト 0 でも高速に成功する load は true を返す (現行挙動の固定)', async () => {
-    const fonts: FontFaceSetLike = { load: async () => [] }
+    const fonts: FontFaceSetLike = { load: async () => [{}] }
     await expect(loadCaptionFont(fonts, 0)).resolves.toBe(true)
   })
 })
