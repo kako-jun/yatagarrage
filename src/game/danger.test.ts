@@ -983,6 +983,22 @@ describe('redGraceProgress (#44)', () => {
     expect(redGraceProgress(redSince + 500, redSince)).toBe(0.5)
   })
 
+  it('RG-18: graceMs が 0 以下ではエポック開始時点で 1、開始前は 0 で、NaN にならない', () => {
+    // graceMs = 0: 開始時刻ちょうどでも猶予切れ (1)
+    expect(redGraceProgress(redSince + 1, redSince, 0)).toBe(1)
+    expect(redGraceProgress(redSince, redSince, 0)).toBe(1)
+    expect(redGraceProgress(redSince - 1, redSince, 0)).toBe(0)
+    // graceMs が負でも同じ
+    expect(redGraceProgress(redSince + 1, redSince, -1000)).toBe(1)
+    expect(redGraceProgress(redSince, redSince, -1000)).toBe(1)
+    expect(redGraceProgress(redSince - 1, redSince, -1000)).toBe(0)
+    for (const graceMs of [0, -1000]) {
+      for (const nowMs of [redSince - 1, redSince, redSince + 1]) {
+        expect(Number.isNaN(redGraceProgress(nowMs, redSince, graceMs))).toBe(false)
+      }
+    }
+  })
+
   it('RG-19: 進行度が 1 に達する時刻と updateDangerTracking の被弾時刻が一致する', () => {
     const initialTracking = (): DangerTracking => ({
       redSince: new Array<number | null>(9).fill(null),
