@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CAPTION_FONT_SIZE_PX } from './displayRouting'
 import {
   captionBandRect,
   CAPTION_BAND_BOTTOM_MARGIN_PX,
@@ -35,5 +36,18 @@ describe('captionBandRect (音声字幕帯の幾何: #25)', () => {
     const rect = captionBandRect(430, 0, 560)
     expect(rect.width).toBe(CAPTION_BAND_HORIZONTAL_PADDING_PX)
     expect(rect.x + rect.width / 2).toBe(430)
+  })
+})
+
+describe('字幕帯と字幕フォントの跨モジュール不変条件 (#45 ギャップ検証)', () => {
+  it('字幕帯の高さは字幕フォントサイズより大きい (文字が帯に収まる)', () => {
+    expect(CAPTION_BAND_HEIGHT_PX).toBeGreaterThan(CAPTION_FONT_SIZE_PX)
+  })
+
+  it('帯の中心 y は playAreaBottom - 29 (字幕テキストの中心位置) に一致する', () => {
+    for (const playAreaBottom of [560, 600, 800]) {
+      const rect = captionBandRect(430, 200, playAreaBottom)
+      expect(rect.y + rect.height / 2).toBe(playAreaBottom - 29)
+    }
   })
 })
