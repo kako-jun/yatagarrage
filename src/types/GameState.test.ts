@@ -50,6 +50,32 @@ describe('createInitialGameState', () => {
     expect(state.transitDangerSince).toBeNull()
   })
 
+  it('danger tracking fields survive a JSON round-trip (serialization, #43)', () => {
+    const state = createInitialGameState()
+    state.redSince[4] = 42
+    state.redEpisodeActive = true
+    state.redEpisodeStartArea = 4
+    state.redEpisodeMoved = true
+    state.transitDangerSince = 1234
+
+    const restored = JSON.parse(JSON.stringify(state)) as typeof state
+    expect(restored.transitDangerSince).toBe(1234)
+    expect(restored.redSince).toEqual(state.redSince)
+    expect(restored.redSince[4]).toBe(42)
+    expect(restored.redEpisodeActive).toBe(true)
+    expect(restored.redEpisodeStartArea).toBe(4)
+    expect(restored.redEpisodeMoved).toBe(true)
+
+    // 露出が無い状態 (null) も null のまま往復する
+    const fresh = createInitialGameState()
+    const restoredFresh = JSON.parse(JSON.stringify(fresh)) as typeof fresh
+    expect(restoredFresh.transitDangerSince).toBeNull()
+    expect(restoredFresh.redSince).toEqual(fresh.redSince)
+    expect(restoredFresh.redEpisodeActive).toBe(false)
+    expect(restoredFresh.redEpisodeStartArea).toBeNull()
+    expect(restoredFresh.redEpisodeMoved).toBe(false)
+  })
+
   it('TC-G3: selectedArea starts at 4 (center area)', () => {
     const state = createInitialGameState()
     expect(state.selectedArea).toBe(4)
