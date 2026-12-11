@@ -164,6 +164,7 @@ describe('updateDangerTracking (赤エピソードと滞留判定)', () => {
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   /** playerArea だけが危険閾値に達したスコア列 */
   const redAt = (playerArea: number): number[] => {
@@ -273,6 +274,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   const redAt = (area: number): number[] => {
     const scores = new Array<number>(9).fill(0)
@@ -292,6 +294,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const result = updateDangerTracking(prev, allRed, 4, 60_000, NO_INVINCIBLE, true)
     expect(result.redSince).toEqual([0, null, 500, null, 1200, null, null, 300, null])
@@ -303,6 +306,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const result = updateDangerTracking(prev, redAt(4), 4, 60_000, NO_INVINCIBLE, true)
     expect(result.playerHit).toBe(false)
@@ -315,6 +319,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: true,
+      transitDangerSince: null,
     }
     const result = updateDangerTracking(prev, safe, 5, 300, NO_INVINCIBLE, true)
     expect(result.escapeCompleted).toBe(false)
@@ -327,6 +332,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 2,
       redEpisodeMoved: true,
+      transitDangerSince: null,
     }
     const result = updateDangerTracking(prev, safe, 7, 999, NO_INVINCIBLE, true)
     expect(result.redEpisodeActive).toBe(true)
@@ -340,6 +346,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     // 無敵中 (nowMs < invincibleUntilMs) だが移動中でもある: 非移動なら
     // redSince[4] は null 化されエピソードも解消されるはずが、凍結が勝つ
@@ -356,9 +363,13 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     let current: DangerTracking = prev
-    for (const now of [200, 500, 1100, 5000, 60_000]) {
+    // #43 で移動中もトランジット露出だけは進むようになったため、冪等性の
+    // 確認は露出猶予 (RED_GRACE_MS) の範囲内の時刻で行う。露出開始時刻は
+    // 最初のフレーム (t=200) のまま固定され、それ以外の状態は進まない
+    for (const now of [200, 500, 1100]) {
       const result = updateDangerTracking(current, allRed, 4, now, NO_INVINCIBLE, true)
       expect(result.playerHit).toBe(false)
       expect(result.escapeCompleted).toBe(false)
@@ -366,6 +377,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       expect(result.redEpisodeActive).toBe(true)
       expect(result.redEpisodeStartArea).toBe(4)
       expect(result.redEpisodeMoved).toBe(false)
+      expect(result.transitDangerSince).toBe(200)
       current = result
     }
   })
@@ -394,6 +406,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: false,
       redEpisodeStartArea: null,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     // 移動中はグレースを過ぎても被弾しない
     const transit = updateDangerTracking(prev, redAt(5), 5, 1500, NO_INVINCIBLE, true)
@@ -414,6 +427,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const transit = updateDangerTracking(prev, redAt(4), 4, elapsed - 100, NO_INVINCIBLE, true)
     expect(transit.playerHit).toBe(false)
@@ -468,6 +482,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 0,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const snapshot = [...prev.redSince]
     const frozen = updateDangerTracking(prev, allRed, 4, 10_000, NO_INVINCIBLE, true)
@@ -488,6 +503,7 @@ describe('updateDangerTracking (移動中は判定凍結: #25 デシジョンテ
       redEpisodeActive: true,
       redEpisodeStartArea: 0,
       redEpisodeMoved: false,
+      transitDangerSince: null,
     }
     const snapshotSafe = [...prevSafe.redSince]
     const frozenSafe = updateDangerTracking(prevSafe, safe, 4, 10_000, NO_INVINCIBLE, true)
@@ -514,12 +530,14 @@ describe('updateDangerTracking (再赤化で猶予リセット: #27)', () => {
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   const trackingWith = (redSince: (number | null)[]): DangerTracking => ({
     redSince,
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   /** 指定エリアだけが危険閾値に達したスコア列 */
   const redAt = (area: number): number[] => {
@@ -568,7 +586,9 @@ describe('updateDangerTracking (再赤化で猶予リセット: #27)', () => {
   it('TC-D16: 危険継続エリアは複数トランジットフレームを経てもタイムスタンプが逐字保持される', () => {
     const prev = trackingWith([null, null, null, 42, null, null, null, null, null])
     let current: DangerTracking = prev
-    for (const now of [1000, 5000, 60_000]) {
+    // #43 のトランジット露出が満了しない範囲の時刻で確認する
+    // (redSince の保持そのものは露出と無関係に維持される)
+    for (const now of [100, 500, 999]) {
       const result = updateDangerTracking(current, redAt(3), 3, now, NO_INVINCIBLE, true)
       expect(result.redSince[3]).toBe(42)
       expect(result.playerHit).toBe(false)
@@ -597,6 +617,7 @@ describe('updateDangerTracking (再赤化で猶予リセット: #27)', () => {
       redEpisodeActive: true,
       redEpisodeStartArea: 4,
       redEpisodeMoved: true,
+      transitDangerSince: null,
     }
     const result = updateDangerTracking(prev, safe, 5, 500, NO_INVINCIBLE, true)
     expect(result.redSince[5]).toBeNull() // エポックは破棄される
@@ -748,6 +769,131 @@ describe('updateDangerTracking (再赤化で猶予リセット: #27)', () => {
   })
 })
 
+describe('updateDangerTracking (トランジット露出: #43 連続タップ無敵化の抜け穴対策)', () => {
+  const initialTracking = (): DangerTracking => ({
+    redSince: new Array<number | null>(9).fill(null),
+    redEpisodeActive: false,
+    redEpisodeStartArea: null,
+    redEpisodeMoved: false,
+    transitDangerSince: null,
+  })
+  const redAt = (area: number): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    scores[area] = DANGER_THRESHOLD
+    return scores
+  }
+  const redAtAreas = (...areas: number[]): number[] => {
+    const scores = new Array<number>(9).fill(0)
+    for (const area of areas) scores[area] = DANGER_THRESHOLD
+    return scores
+  }
+  const safe = new Array<number>(9).fill(0)
+  const NO_INVINCIBLE = 0
+
+  it('TC-D28: 連続タップで危険エリアの上をウロウロし続けると、露出 RED_GRACE_MS 到達で移動中でも被弾する', () => {
+    // 目的地を変え続けて着座しない = inTransit が続く。自機の下は常に赤エリア 4
+    let current: DangerTracking = initialTracking()
+    for (const now of [0, 100, 300, 600, RED_GRACE_MS - 1]) {
+      const result = updateDangerTracking(current, redAt(4), 4, now, NO_INVINCIBLE, true)
+      expect(result.playerHit).toBe(false)
+      expect(result.escapeCompleted).toBe(false)
+      expect(result.transitDangerSince).toBe(0) // 露出は最初のフレームから継続する
+      current = result
+    }
+    const hit = updateDangerTracking(current, redAt(4), 4, RED_GRACE_MS, NO_INVINCIBLE, true)
+    expect(hit.playerHit).toBe(true)
+    expect(hit.escapeCompleted).toBe(false)
+  })
+
+  it.each([
+    [RED_GRACE_MS - 1, false],
+    [RED_GRACE_MS, true],
+    [RED_GRACE_MS + 1, true],
+  ])('TC-D29: 露出開始から %d ms のトランジット継続では playerHit=%s (境界 3 点)', (elapsed, expectedHit) => {
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE, true)
+    expect(start.transitDangerSince).toBe(0)
+    const result = updateDangerTracking(start, redAt(4), 4, elapsed, NO_INVINCIBLE, true)
+    expect(result.playerHit).toBe(expectedHit)
+  })
+
+  it('TC-D30: 危険エリアから別の危険エリアへ直接移っても露出はリセットされない (赤→赤の徘徊)', () => {
+    const start = updateDangerTracking(initialTracking(), redAtAreas(4, 5), 4, 0, NO_INVINCIBLE, true)
+    expect(start.transitDangerSince).toBe(0)
+    // t=600 に隣の赤エリア 5 の上へ移る: 露出は t=0 起点のまま継続する
+    const moved = updateDangerTracking(start, redAtAreas(4, 5), 5, 600, NO_INVINCIBLE, true)
+    expect(moved.transitDangerSince).toBe(0)
+    expect(moved.playerHit).toBe(false)
+    const hit = updateDangerTracking(moved, redAtAreas(4, 5), 5, RED_GRACE_MS, NO_INVINCIBLE, true)
+    expect(hit.playerHit).toBe(true)
+  })
+
+  it('TC-D31: 安全なエリアの上空を通ると露出はリセットされ、次の危険エリアでは仕切り直しになる', () => {
+    const start = updateDangerTracking(initialTracking(), redAt(4), 4, 0, NO_INVINCIBLE, true)
+    expect(start.transitDangerSince).toBe(0)
+    // t=500 に安全なエリア 5 の上空へ: 露出リセット
+    const overSafe = updateDangerTracking(start, safe, 5, 500, NO_INVINCIBLE, true)
+    expect(overSafe.transitDangerSince).toBeNull()
+    expect(overSafe.playerHit).toBe(false)
+    // t=600 に赤エリア 4 へ戻る: 露出は t=600 から再開する
+    const back = updateDangerTracking(overSafe, redAt(4), 4, 600, NO_INVINCIBLE, true)
+    expect(back.transitDangerSince).toBe(600)
+    const justBefore = updateDangerTracking(back, redAt(4), 4, 600 + RED_GRACE_MS - 1, NO_INVINCIBLE, true)
+    expect(justBefore.playerHit).toBe(false)
+    const hit = updateDangerTracking(justBefore, redAt(4), 4, 600 + RED_GRACE_MS, NO_INVINCIBLE, true)
+    expect(hit.playerHit).toBe(true)
+  })
+
+  it('TC-D32: 着座すると露出はリセットされる (通常の滑らかな目的地変更は壊れない)', () => {
+    // 赤エリアの上を 300ms 横切る通常の移動では被弾しない
+    let current: DangerTracking = initialTracking()
+    for (const now of [0, 150, 300]) {
+      const result = updateDangerTracking(current, redAt(4), 4, now, NO_INVINCIBLE, true)
+      expect(result.playerHit).toBe(false)
+      current = result
+    }
+    expect(current.transitDangerSince).toBe(0)
+    // 安全なエリア 5 に着座したフレームで露出はリセットされる
+    const landed = updateDangerTracking(current, safe, 5, 400, NO_INVINCIBLE, false)
+    expect(landed.playerHit).toBe(false)
+    expect(landed.transitDangerSince).toBeNull()
+  })
+
+  it('TC-D33: 無敵中のトランジットでは露出は蓄積せず、無敵明けから数え始める', () => {
+    const invincibleUntil = 5000
+    let current: DangerTracking = initialTracking()
+    for (const now of [0, 2000, invincibleUntil - 1]) {
+      const result = updateDangerTracking(current, redAt(4), 4, now, invincibleUntil, true)
+      expect(result.playerHit).toBe(false)
+      expect(result.transitDangerSince).toBeNull()
+      current = result
+    }
+    // 無敵明けのフレームから露出が始まる
+    const after = updateDangerTracking(current, redAt(4), 4, invincibleUntil, invincibleUntil, true)
+    expect(after.transitDangerSince).toBe(invincibleUntil)
+    const hit = updateDangerTracking(after, redAt(4), 4, invincibleUntil + RED_GRACE_MS, invincibleUntil, true)
+    expect(hit.playerHit).toBe(true)
+  })
+
+  it('TC-D34: 露出で被弾したフレームでもエピソードは凍結したままで、露出開始時刻と redSince は保持される', () => {
+    const prev: DangerTracking = {
+      redSince: [null, null, null, null, 0, null, null, null, null],
+      redEpisodeActive: true,
+      redEpisodeStartArea: 4,
+      redEpisodeMoved: true,
+      transitDangerSince: 0,
+    }
+    const hit = updateDangerTracking(prev, redAt(4), 4, RED_GRACE_MS, NO_INVINCIBLE, true)
+    expect(hit.playerHit).toBe(true)
+    expect(hit.escapeCompleted).toBe(false)
+    // 被弾後処理 (gameOver) が前提のため、追跡状態は開始時刻を保持したまま返す
+    expect(hit.transitDangerSince).toBe(0)
+    expect(hit.redSince[4]).toBe(0)
+    expect(hit.redEpisodeActive).toBe(true)
+    expect(hit.redEpisodeStartArea).toBe(4)
+    expect(hit.redEpisodeMoved).toBe(true)
+  })
+})
+
 describe('trajectoryClearance', () => {
   it('弾道から遠い点ほど大きい', () => {
     const bullets: DangerSource[] = [{ x: 100, y: 100, vx: 100, vy: 0 }]
@@ -767,6 +913,7 @@ describe('updateDangerTracking (神回避の移動条件と被弾継続の回帰
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   /** 指定した複数エリアだけが危険閾値に達したスコア列 */
   const redAtAreas = (...areas: number[]): number[] => {

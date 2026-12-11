@@ -45,6 +45,11 @@ describe('createInitialGameState', () => {
     expect(player.y).toBeCloseTo(center.y, 9)
   })
 
+  it('transitDangerSince starts as null (no transit exposure, #43)', () => {
+    const state = createInitialGameState()
+    expect(state.transitDangerSince).toBeNull()
+  })
+
   it('TC-G3: selectedArea starts at 4 (center area)', () => {
     const state = createInitialGameState()
     expect(state.selectedArea).toBe(4)

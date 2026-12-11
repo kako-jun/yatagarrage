@@ -105,6 +105,16 @@ export type DangerTracking = {
    * 終了では escapeCompleted を立てない
    */
   redEpisodeMoved: boolean
+  /**
+   * 移動中 (トランジット中) に危険なエリアの上空に居続けた連続露出の
+   * 開始時刻 (ms)。露出が無い (着座中・安全なエリア上空・無敵中) 場合は
+   * null (#43)。連続タップで目的地を変え続け、どのエリアにも落ち着か
+   * ないまま危険なエリアの上をウロウロし続ける抜け穴を塞ぐための計測で、
+   * 危険なエリアから別の危険なエリアへ直接移ってもリセットされない
+   * (赤→赤の徘徊で露出は継続する)。安全なエリアの上空を通るか、着座
+   * するか、無敵になるとリセットされる
+   */
+  transitDangerSince: number | null
 }
 
 export type DangerUpdate = DangerTracking & {
@@ -136,10 +146,10 @@ export type DangerUpdate = DangerTracking & {
  *   跨いで生き残らない。赤いまま継続している場合は従来どおり
  *   「エリアが赤くなった時刻」基準を維持する。既に着座しているエリアが
  *   再赤化した場合は、再赤化フレームから猶予が始まる
- * - 移動中 (inTransit = true、エリア間トランジット) は当たり判定を
- *   一切行わない: 被弾判定・タイマーの蓄積・エピソードの進行は
- *   凍結する。経路が赤セルや弾を横切っても被弾せず、移動中に通過した
- *   セルに滞留時間も残らない。ただし凍結中も「安全の観測」だけは
+ * - 移動中 (inTransit = true、エリア間トランジット) は原則として
+ *   当たり判定を行わない: 通常の滞留タイマー (redSince) の蓄積・
+ *   エピソードの進行は凍結する。経路が赤セルや弾を横切っても被弾せず、
+ *   移動中に通過したセルに滞留時間も残らない。ただし凍結中も「安全の観測」だけは
  *   反映する: そのフレームで危険でないエリアの redSince は null に
  *   なり、エポックが破棄される (#27)。そのためトランジット中に
  *   一旦安全化→再赤化したエリアへ着地した場合は、初回赤化の時計は
@@ -151,6 +161,21 @@ export type DangerUpdate = DangerTracking & {
  *   そのフレームで被弾しうる (従来の「赤くなった時刻基準」を維持)。
  *   逆にトランジット中に新しく赤くなったエリアは redSince がまだ
  *   null のため、落ち着いたフレームから猶予が始まる
+ * - 移動中の例外として「トランジット露出」だけは進む (#43): 移動中で
+ *   あっても、自機が今いるエリア (playerArea = カラスの実位置の下の
+ *   エリア) が危険で、かつ無敵でない間は、露出の連続時間を
+ *   transitDangerSince で数える。露出が RED_GRACE_MS に達したら移動中
+ *   でも被弾する。これは連続タップで目的地を変え続け、どのエリアにも
+ *   落ち着かないまま危険なエリアの上をウロウロし続けることで無敵化
+ *   する抜け穴への対策であり、通常の移動 (数百 ms でエリアを横切る)
+ *   では露出が閾値に達しないため従来どおり安全である。露出は危険な
+ *   エリアから別の危険なエリアへ直接移っても継続し (赤→赤の徘徊で
+ *   リセットされない)、安全なエリアの上空を通る・着座する
+ *   (inTransit = false になる)・無敵になるとリセットされる。
+ *   露出で被弾したフレームでは transitDangerSince は開始時刻のまま
+ *   保持する (着座側の被弾で redSince を消さない規則と揃える。実プレイ
+ *   では被弾で gameOver になり以後の update は遮断される)。エピソードは
+ *   露出被弾でも凍結したまま変えない (ボーナスも発生しない)
  * - 無敵期間中 (nowMs < invincibleUntilMs) はプレイヤーエリアの滞留
  *   タイマーを進めない。無敵が明けてから RED_GRACE_MS の猶予が始まる
  * - エピソードはプレイヤーエリア単位で見る: 赤エリアから別の赤エリアへ
@@ -169,21 +194,31 @@ export function updateDangerTracking(
   inTransit = false,
 ): DangerUpdate {
   if (inTransit) {
-    // 移動中は無敵: 滞留タイマー (全エリア分) と赤エピソードを凍結し、
-    // 被弾も神回避ボーナスも発生させない (#25)。ただし安全になった
+    // 移動中は原則無敵: 滞留タイマー (全エリア分) と赤エピソードを凍結し、
+    // 神回避ボーナスも発生させない (#25)。ただし安全になった
     // エリアのエポックは破棄する (#27): 凍結中に安全を観測したエリアは
     // redSince を null にし、再赤化したら着地フレームから猶予が始まる。
-    // 危険なままのエリアのタイムスタンプは凍結したまま保持する
+    // 危険なままのエリアのタイムスタンプは凍結したまま保持する。
+    // 例外はトランジット露出 (#43): 今いるエリアが危険で無敵でない間は
+    // 露出が蓄積し、RED_GRACE_MS に達したら移動中でも被弾する
     const redSince = prev.redSince.slice()
     for (let i = 0; i < AREA_COUNT; i++) {
       if (!isDangerous(scores[i])) redSince[i] = null
+    }
+    let transitDangerSince: number | null = null
+    let playerHit = false
+    if (nowMs >= invincibleUntilMs && isDangerous(scores[playerArea])) {
+      transitDangerSince = prev.transitDangerSince ?? nowMs
+      if (nowMs - transitDangerSince >= RED_GRACE_MS) playerHit = true
     }
     return {
       redSince,
       redEpisodeActive: prev.redEpisodeActive,
       redEpisodeStartArea: prev.redEpisodeStartArea,
       redEpisodeMoved: prev.redEpisodeMoved,
-      playerHit: false,
+      // 被弾時は露出開始時刻を保持する (着座側の redSince と同じ扱い)
+      transitDangerSince,
+      playerHit,
       escapeCompleted: false,
     }
   }
@@ -249,7 +284,16 @@ export function updateDangerTracking(
     redEpisodeMoved = false
   }
 
-  return { redSince, redEpisodeActive, redEpisodeStartArea, redEpisodeMoved, playerHit, escapeCompleted }
+  // 着座したフレームではトランジット露出はリセットされる (#43)
+  return {
+    redSince,
+    redEpisodeActive,
+    redEpisodeStartArea,
+    redEpisodeMoved,
+    transitDangerSince: null,
+    playerHit,
+    escapeCompleted,
+  }
 }
 
 export function isWarning(score: number): boolean {

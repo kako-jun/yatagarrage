@@ -255,6 +255,7 @@ describe('レイアウト切替と赤滞留の相互作用 (TC-L-31: #27 × #28)
     redEpisodeActive: false,
     redEpisodeStartArea: null,
     redEpisodeMoved: false,
+    transitDangerSince: null,
   })
   const NO_INVINCIBLE = 0
   const PLAYER_AREA = 4

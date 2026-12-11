@@ -387,6 +387,7 @@ state.redSince = new Array<number | null>(AREA_COUNT).fill(null)
 state.redEpisodeActive = false
 state.redEpisodeStartArea = null
 state.redEpisodeMoved = false
+state.transitDangerSince = null
 // 生存スコアの次回加算時刻は復元された経過時刻から導出する。
 // 固定値 1000 を入れると elapsedMs > 0 の復元 state で即時多重加算される。
 // 新規 state (elapsedMs = 0) では従来通り 1000 になる
@@ -977,7 +978,9 @@ return false
  * 被弾はこの経路のみ (#25): 弾とカラスの接触では被弾しない。
  * エリア間移動中 (path が残っている間) は inTransit を渡し、滞留の
  * 蓄積・判定は止めるが、安全になったエリアのエポック破棄だけは
- * 反映される (#27)。判定は落ち着いたエリアで再開する。
+ * 反映される (#27)。判定は落ち着いたエリアで再開する。例外として、
+ * 移動中でも今いるエリアが危険なまま RED_GRACE_MS 居続けると被弾する
+ * (トランジット露出、#43: 連続タップで無敵化する抜け穴対策)
  * v3: 危険の告知は赤い予告エリアの見た目だけで行う。
  * 「どこが危険か」を伝える字幕テキストは出さない (kako 指示)
  */
@@ -992,6 +995,7 @@ redSince: state.redSince,
 redEpisodeActive: state.redEpisodeActive,
 redEpisodeStartArea: state.redEpisodeStartArea,
 redEpisodeMoved: state.redEpisodeMoved,
+transitDangerSince: state.transitDangerSince,
 },
 state.dangerScores,
 playerArea,
@@ -1003,6 +1007,7 @@ state.redSince = result.redSince
 state.redEpisodeActive = result.redEpisodeActive
 state.redEpisodeStartArea = result.redEpisodeStartArea
 state.redEpisodeMoved = result.redEpisodeMoved
+state.transitDangerSince = result.transitDangerSince
 if (result.escapeCompleted) {
 // 神回避ボーナス: 赤エピソードを被弾せずに抜けた時点で 1 回だけ付与
 // v4: 上部テキストはニュース文体に統一し、感嘆符なしの名詞句で記す
