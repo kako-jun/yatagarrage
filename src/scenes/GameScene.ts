@@ -29,7 +29,7 @@ import {
 computeAreaDanger,
 isDangerous,
 isWarning,
-RED_GRACE_MS,
+redGraceProgress,
 updateDangerTracking,
 } from '../game/danger'
 import { GravityField} from '../game/GravityField'
@@ -1517,14 +1517,15 @@ color: COLORS.player,
 alpha: glow * (0.35 + 0.65 * glow),
 })
 }
-// 自機が赤エリアにいる間、残り猶予を上端バーで示す。
+// 自機が赤エリアにいる間、猶予の経過を上端の赤バーで示す。
+// バーは時間とともに伸びていき、セル幅いっぱいに伸び切ったら
+// (進行度が 1 に達したら) 被弾が確定する (#44)。
 // 移動中は滞留タイマーが凍結している (#25) のでバーも出さない
-// (通過中のセルで残り時間が減って見えるのは誤解を招くため)
-if (i === playerArea && state.path.length === 0 && state.redSince[i]!== null) {
-const remain = 1 - (state.elapsedMs - (state.redSince[i] as number)) / RED_GRACE_MS
-if (remain > 0) {
-g.rect(rect.x, rect.y, rect.width * remain, 6).fill({ color: 0xffffff, alpha: 0.9})
-}
+// (通過中のセルでバーが伸びて見えるのは誤解を招くため)
+// 被弾が確定したフレーム以降は出さない (シネマティック中を含む)
+if (i === playerArea && state.path.length === 0 && state.redSince[i]!== null && this.hitCinematic === null) {
+const progress = redGraceProgress(state.elapsedMs, state.redSince[i])
+g.rect(rect.x, rect.y, rect.width * progress, 6).fill({ color: 0xff2a2a, alpha: 0.9})
 }
 }
 }
