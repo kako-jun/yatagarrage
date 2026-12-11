@@ -4,6 +4,7 @@ import {
   buildTickerSetText,
   CAPTION_FONT_FAMILY,
   CAPTION_FONT_SIZE_PX,
+  CAPTION_FULL_WIDTH_ADVANCE_EM,
   captionFontSizePx,
   CAPTION_LINES,
   pushTickerEvent,
@@ -360,16 +361,17 @@ describe('captionFontSizePx (レイアウトごとの字幕実効サイズ: #45 
     expect(captionFontSizePx(800, 430)).toBe(26)
   })
 
-  it('縦向き (ビュー幅 450・中心 242) では最長文が収まる 15px になる', () => {
-    // 使える幅 = 2 * min(242, 450 - 242) = 416、(416 - 36) / 25 = 15.2 → 15
-    expect(captionFontSizePx(PORTRAIT_LAYOUT.viewWidth, PORTRAIT_LAYOUT.playAreaCenterX)).toBe(15)
-    expect(captionFontSizePx(450, 242)).toBe(15)
+  it('縦向き (ビュー幅 450・中心 242) では最長文が収まる 14px になる', () => {
+    // 使える幅 = 2 * min(242, 450 - 242) = 416、(416 - 36) / (25 * 1.05) = 14.47… → 14
+    expect(captionFontSizePx(PORTRAIT_LAYOUT.viewWidth, PORTRAIT_LAYOUT.playAreaCenterX)).toBe(14)
+    expect(captionFontSizePx(450, 242)).toBe(14)
   })
 
-  it('両レイアウトで推定帯幅 (最長文字数 × 実効サイズ + 帯余白) がビュー幅に収まる', () => {
+  it('両レイアウトで推定帯幅 (最長文字数 × 実効サイズ × 送り幅 1.05em + 帯余白) がビュー幅に収まる', () => {
     for (const layout of [LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT]) {
       const size = captionFontSizePx(layout.viewWidth, layout.playAreaCenterX)
-      const estimatedBandWidth = longestChars * size + CAPTION_BAND_HORIZONTAL_PADDING_PX
+      const estimatedBandWidth =
+        longestChars * size * CAPTION_FULL_WIDTH_ADVANCE_EM + CAPTION_BAND_HORIZONTAL_PADDING_PX
       expect(estimatedBandWidth).toBeLessThanOrEqual(layout.viewWidth)
       // 字幕は中心基準で置かれるため、近い方の端までの幅にも収まること
       const aroundCenter = 2 * Math.min(layout.playAreaCenterX, layout.viewWidth - layout.playAreaCenterX)
@@ -377,25 +379,53 @@ describe('captionFontSizePx (レイアウトごとの字幕実効サイズ: #45 
       // 実効サイズは「次に大きいサイズでは収まらない」最大値であること
       // (上限 26px で頭打ちの横向きは除く)
       if (size < CAPTION_FONT_SIZE_PX) {
-        expect(longestChars * (size + 1) + CAPTION_BAND_HORIZONTAL_PADDING_PX).toBeGreaterThan(
-          aroundCenter,
-        )
+        expect(
+          longestChars * (size + 1) * CAPTION_FULL_WIDTH_ADVANCE_EM +
+            CAPTION_BAND_HORIZONTAL_PADDING_PX,
+        ).toBeGreaterThan(aroundCenter)
       }
     }
   })
 
-  it('境界: 上限ちょうど (使える幅 686 = 25 字 × 26px + 余白 36) で 26px、2px 狭いと 25px', () => {
-    expect(captionFontSizePx(686, 343)).toBe(26)
-    expect(captionFontSizePx(684, 342)).toBe(25)
+  it('安全マージン: 送り幅が 1em を超えても帯がビューの端からはみ出さない', () => {
+    // 見積もりの前提そのものを確認する: 送り幅は 1em ちょうどではなく余裕を持たせる
+    expect(CAPTION_FULL_WIDTH_ADVANCE_EM).toBeGreaterThan(1)
+    for (const layout of [LANDSCAPE_LAYOUT, PORTRAIT_LAYOUT]) {
+      const size = captionFontSizePx(layout.viewWidth, layout.playAreaCenterX)
+      // 前提どおり送り幅 1.05em で帯幅を見積もっても、帯の左右端がビュー内に収まる
+      const estimatedBandWidth =
+        longestChars * size * CAPTION_FULL_WIDTH_ADVANCE_EM + CAPTION_BAND_HORIZONTAL_PADDING_PX
+      const rightEdge = layout.playAreaCenterX + estimatedBandWidth / 2
+      const leftEdge = layout.playAreaCenterX - estimatedBandWidth / 2
+      expect(rightEdge).toBeLessThanOrEqual(layout.viewWidth)
+      expect(leftEdge).toBeGreaterThanOrEqual(0)
+    }
+    // 縦向きでは帯の右端とビューの右端の間に 6px 以上の余白が残る
+    // (1em ちょうどの見積もりで 15px にしていた頃は 2.5px しか無かった)
+    const portraitSize = captionFontSizePx(
+      PORTRAIT_LAYOUT.viewWidth,
+      PORTRAIT_LAYOUT.playAreaCenterX,
+    )
+    const portraitBandWidth =
+      longestChars * portraitSize * CAPTION_FULL_WIDTH_ADVANCE_EM +
+      CAPTION_BAND_HORIZONTAL_PADDING_PX
+    const portraitRightSlack =
+      PORTRAIT_LAYOUT.viewWidth - (PORTRAIT_LAYOUT.playAreaCenterX + portraitBandWidth / 2)
+    expect(portraitRightSlack).toBeGreaterThanOrEqual(6)
   })
 
-  it('境界: 割り切れる幅 (使える幅 536 = 25 字 × 20px + 余白 36) で 20px、2px 狭いと 19px', () => {
-    expect(captionFontSizePx(536, 268)).toBe(20)
-    expect(captionFontSizePx(534, 267)).toBe(19)
+  it('境界: 上限の境目 (使える幅 718.5 = 25 字 × 26px × 1.05 + 余白 36) を挟んで 26px / 25px', () => {
+    expect(captionFontSizePx(720, 360)).toBe(26)
+    expect(captionFontSizePx(718, 359)).toBe(25)
+  })
+
+  it('境界: 20px の境目 (使える幅 561 = 25 字 × 20px × 1.05 + 余白 36) を挟んで 20px / 19px', () => {
+    expect(captionFontSizePx(562, 281)).toBe(20)
+    expect(captionFontSizePx(560, 280)).toBe(19)
   })
 
   it('中心が端へ寄るほど使える幅が狭まり、サイズが落ちる', () => {
-    // 中心 100 (ビュー幅 800): 使える幅 200、(200 - 36) / 25 = 6.56 → 6
+    // 中心 100 (ビュー幅 800): 使える幅 200、(200 - 36) / (25 * 1.05) = 6.24… → 6
     expect(captionFontSizePx(800, 100)).toBe(6)
     expect(captionFontSizePx(800, 400)).toBe(CAPTION_FONT_SIZE_PX)
   })

@@ -103,9 +103,19 @@ export const CAPTION_LINES = [
 ] as const
 
 /**
+ * 字幕の全角 1 字の送り幅の見積もり (em、#45 レビュー対応)。
+ *
+ * 全角文字の送り幅は通常 1em だが、端末フォントによっては 1em を
+ * 超えることがある。収まる保証が「ちょうど 1em」という見積もりに
+ * 依存しないよう、5% の安全マージンを乗せて 1.05em と見積もる。
+ */
+export const CAPTION_FULL_WIDTH_ADVANCE_EM = 1.05
+
+/**
  * レイアウトごとの字幕の実効文字サイズ (px、純粋関数、#45 レビュー対応)。
  *
- * 字幕は全角文字主体で、1 字の送り幅は約 1em (= 文字サイズ) と見積もれる。
+ * 字幕は全角文字主体で、1 字の送り幅は
+ * CAPTION_FULL_WIDTH_ADVANCE_EM (1.05em、安全マージン込み) と見積もる。
  * 最も長い字幕文が「帯幅 (テキスト幅 + 左右余白) ごと」字幕中心の周りに
  * 収まる最大の大きさを返す:
  *
@@ -113,18 +123,22 @@ export const CAPTION_LINES = [
  *   使える幅はビュー幅そのものではなく、中心から近い方の端までの
  *   距離の 2 倍 (2 * min(centerX, viewWidth - centerX)) である。
  *   これを満たせば帯もテキストもビューの左右端からはみ出さない。
- * - 帯幅 = 最長文の字数 * サイズ + CAPTION_BAND_HORIZONTAL_PADDING_PX が
- *   使える幅以下になる最大の整数サイズを選び、上限
- *   CAPTION_FONT_SIZE_PX (26) で頭打ちにする。横向き (800・中心 430)
- *   では上限の 26px がそのまま使え、縦向き (450・中心 242) では
- *   最長文 (25 字) から 15px になる。
+ * - 帯幅 = 最長文の字数 * サイズ * 1.05 +
+ *   CAPTION_BAND_HORIZONTAL_PADDING_PX が使える幅以下になる最大の
+ *   整数サイズを選び、上限 CAPTION_FONT_SIZE_PX (26) で頭打ちにする。
+ *   横向き (800・中心 430) では ⌊(740 - 36) / (25 * 1.05)⌋ = 26 で
+ *   上限の 26px がそのまま使え、縦向き (450・中心 242) では
+ *   ⌊(416 - 36) / (25 * 1.05)⌋ = 14 で 14px になる。
  * - 退化した入力 (使える幅が余白以下など) でも Text に渡せるよう、
  *   戻り値は最低 1 に丸める。
  */
 export function captionFontSizePx(viewWidth: number, centerX: number): number {
   const longestChars = Math.max(...CAPTION_LINES.map(line => line.text.length))
   const availableWidth = 2 * Math.min(centerX, viewWidth - centerX)
-  const fit = Math.floor((availableWidth - CAPTION_BAND_HORIZONTAL_PADDING_PX) / longestChars)
+  const fit = Math.floor(
+    (availableWidth - CAPTION_BAND_HORIZONTAL_PADDING_PX) /
+      (longestChars * CAPTION_FULL_WIDTH_ADVANCE_EM),
+  )
   return Math.max(1, Math.min(CAPTION_FONT_SIZE_PX, fit))
 }
 
