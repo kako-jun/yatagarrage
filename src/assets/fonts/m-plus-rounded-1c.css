@@ -1,0 +1,17 @@
+/*
+ * 字幕用丸ゴシック M PLUS Rounded 1c Bold の同梱定義 (#49)。
+ * SIL OFL 1.1 (同ディレクトリの OFL.txt)。出典とサブセット範囲は
+ * README.md を参照。字幕は太字のみを使うため Bold (700) だけを置く。
+ *
+ * font-display: swap — 読み込みが遅れても字幕を不可視にせず、
+ * 先にフォールバック書体で出し、読み込み完了後に差し替える。
+ * 実際の読み込みは src/lib/captionFont.ts がシーン構築前に await
+ * するため、通常は差し替えは起きず最初から丸ゴシックで描かれる。
+ */
+@font-face {
+  font-family: 'M PLUS Rounded 1c';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./m-plus-rounded-1c-bold.woff2') format('woff2');
+}
