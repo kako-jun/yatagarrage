@@ -12,14 +12,16 @@ self.addEventListener('install', (event) => {
 })
 
 self.addEventListener('activate', (event) => {
+  // clients.claim() stays inside waitUntil so activation does not
+  // complete before the claim settles
   event.waitUntil(
     caches
       .keys()
       .then((names) =>
         Promise.all(names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name)))
       )
+      .then(() => self.clients.claim())
   )
-  self.clients.claim()
 })
 
 // Network-first strategy: always try network, fall back to cache when offline
@@ -36,7 +38,11 @@ self.addEventListener('fetch', (event) => {
       .then((response) => {
         if (response.ok) {
           const clone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          // cache.put can reject (e.g. 206 responses); caching is
+          // best-effort, so swallow rejections instead of leaking them
+          caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(event.request, clone).catch(() => {}))
         }
         return response
       })
