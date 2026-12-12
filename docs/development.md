@@ -74,6 +74,18 @@ CLAUDE.md (freeza) のルールに従い、Issue close 前に必ず:
 
 特に UI / ゲーム挙動は型と build だけでは検出できないので、実機確認を省略しない。
 
+## PWA
+
+姉妹アプリ esuna と同じ方式で PWA 化している (Issue #51)。
+
+- マニフェスト: `public/manifest.webmanifest` (`display: standalone`、テーマ色 `#080010`)
+- Service Worker: `public/sw.js`。network-first で、成功した GET レスポンスをキャッシュし、オフライン時はキャッシュ (なければ 503) を返す。インストール時に `/` とマニフェストをプリキャッシュする
+- キャッシュ名は `yatagarrage-<ビルド日 (JST)>`。`npm run build` の最後に `dist/sw.js` の `__BUILD_DATE__` プレースホルダをその日の日付で置換する。無効化はビルド日単位であり、同じ JST 日付内の再デプロイではキャッシュ名が変わらないため旧キャッシュは破棄されない (オンライン時は network-first なので古いレスポンスが返ることはない)
+- アイコン: `public/pwa-icon-192.png` / `public/pwa-icon-512.png` と、専用の maskable `public/pwa-icon-maskable-512.png` (角を直した原画を 80% に縮小し、サンプリングした夜空の紫の上に中央配置したもの)。マスター画像 `tools/pwa-icon-master.webp` から `python3 tools/make-pwa-icons.py` で生成する (要 Python 3 + Pillow)。マスターは角丸アイコン風で四隅が白いため、スクリプトが隅につながった白を夜空の紫で flood fill してから縮小する
+- 登録は `index.html` 末尾のインラインスクリプトで行う
+
+なお Cloudflare Pages へのデプロイ自体はこの仕組みとは別作業。
+
 ## デプロイ
 
 `vite.config.ts` の `base: '/yatagarrage/'` でサブパス配信を前提に設定済み。
