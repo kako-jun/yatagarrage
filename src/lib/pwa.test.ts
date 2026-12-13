@@ -18,6 +18,7 @@ const swUrl = new URL('public/sw.js', repoRoot)
 const indexHtmlUrl = new URL('index.html', repoRoot)
 const packageJsonUrl = new URL('package.json', repoRoot)
 const iconMasterUrl = new URL('tools/pwa-icon-master.webp', repoRoot)
+const iconMasterSmallUrl = new URL('tools/pwa-icon-master-small.webp', repoRoot)
 const iconScriptUrl = new URL('tools/make-pwa-icons.py', repoRoot)
 
 interface ManifestIcon {
@@ -369,6 +370,56 @@ describe('PWA icon tooling (tools/)', () => {
     expect(script).toContain('pwa-icon-192.png')
     expect(script).toContain('pwa-icon-512.png')
     expect(script).toContain('pwa-icon-maskable-512.png')
+  })
+
+  it('PWA-25: small icon master exists and carries the RIFF/WEBP signature', () => {
+    expect(existsSync(iconMasterSmallUrl)).toBe(true)
+    const bytes = readFileSync(iconMasterSmallUrl)
+    expect(bytes.subarray(0, 4).toString('ascii')).toBe('RIFF')
+    expect(bytes.subarray(8, 12).toString('ascii')).toBe('WEBP')
+  })
+
+  it('PWA-26: generator script references both masters and all outputs', () => {
+    // Two-master structure (#53): the detailed master feeds only the
+    // 512 icon, the small master feeds the 192 and maskable icons, so
+    // the script must name both masters alongside all three outputs.
+    const script = readFileSync(iconScriptUrl, 'utf8')
+    expect(script).toContain('pwa-icon-master.webp')
+    expect(script).toContain('pwa-icon-master-small.webp')
+    expect(script).toContain('pwa-icon-192.png')
+    expect(script).toContain('pwa-icon-512.png')
+    expect(script).toContain('pwa-icon-maskable-512.png')
+  })
+
+  it('PWA-27: generator script actually loads the small master', () => {
+    // Naming the file is not enough (that is PWA-26): this pin catches
+    // deletion or renaming of the small-master load
+    // ('Image.open(MASTER_SMALL)') and of the master constant itself
+    // ('MASTER_SMALL'). It is a string-presence check only — it does
+    // not prove the loaded image is what the 192/maskable outputs are
+    // actually derived from; proving that would require executing the
+    // generator, which is outside this file's string-check style.
+    const script = readFileSync(iconScriptUrl, 'utf8')
+    expect(script).toContain('MASTER_SMALL')
+    expect(script).toContain('Image.open(MASTER_SMALL)')
+  })
+
+  it('PWA-28: small icon master is a square VP8X WebP at least 512px wide', () => {
+    // VP8X canvas size is stored as (width - 1) and (height - 1),
+    // each a 24-bit little-endian integer at offsets 24 and 27 —
+    // the WebP analogue of the PNG IHDR reads in PWA-8. The small
+    // master is downscaled to 512 for the maskable icon, so it must
+    // be square and at least that large (no upscaling).
+    // Note: this pin assumes the master's current VP8X encoding. If
+    // the file is ever re-encoded as VP8 or VP8L, the chunk check
+    // below fails loudly — that is intended; the pin would then need
+    // updating to the new chunk layout rather than being weakened.
+    const bytes = readFileSync(iconMasterSmallUrl)
+    expect(bytes.subarray(12, 16).toString('ascii')).toBe('VP8X')
+    const width = bytes.readUIntLE(24, 3) + 1
+    const height = bytes.readUIntLE(27, 3) + 1
+    expect(width).toBe(height)
+    expect(width).toBeGreaterThanOrEqual(512)
   })
 })
 

@@ -81,7 +81,9 @@ CLAUDE.md (freeza) のルールに従い、Issue close 前に必ず:
 - マニフェスト: `public/manifest.webmanifest` (`display: standalone`、テーマ色 `#080010`)
 - Service Worker: `public/sw.js`。network-first で、成功した GET レスポンスをキャッシュし、オフライン時はキャッシュ (なければ 503) を返す。インストール時に `/` とマニフェストをプリキャッシュする
 - キャッシュ名は `yatagarrage-<ビルド日 (JST)>`。`npm run build` の最後に `dist/sw.js` の `__BUILD_DATE__` プレースホルダをその日の日付で置換する。無効化はビルド日単位であり、同じ JST 日付内の再デプロイではキャッシュ名が変わらないため旧キャッシュは破棄されない (オンライン時は network-first なので古いレスポンスが返ることはない)
-- アイコン: `public/pwa-icon-192.png` / `public/pwa-icon-512.png` と、専用の maskable `public/pwa-icon-maskable-512.png` (角を直した原画を 80% に縮小し、サンプリングした夜空の紫の上に中央配置したもの)。マスター画像 `tools/pwa-icon-master.webp` から `python3 tools/make-pwa-icons.py` で生成する (要 Python 3 + Pillow)。マスターは角丸アイコン風で四隅が白いため、スクリプトが隅につながった白を夜空の紫で flood fill してから縮小する
+- アイコン: マスターは 2 枚構成 (amanuma の PR #233 と同じ方式)。精細マスター `tools/pwa-icon-master.webp` から `public/pwa-icon-512.png` を、小サイズ用マスター `tools/pwa-icon-master-small.webp` から `public/pwa-icon-192.png` と専用の maskable `public/pwa-icon-maskable-512.png` (小サイズ用マスターを 77% に縮小し、小サイズ用マスター自身からサンプリングした夜空の紫の上に中央配置したもの。80% では烏の翼端が中心からキャンバス幅の 0.411 の距離に達し maskable の安全圏 r ≤ 0.40 をわずかに出るため、77% では最大 0.397 に収まる) を生成する。精細マスターは角丸アイコン風で四隅が白いため、スクリプトが隅につながった白を夜空の紫で flood fill してから縮小する。小サイズ用マスターはフルブリード (四隅まで夜空の紫) なので flood fill はせず、そのまま縮小する
+- 小サイズ用マスターは画像生成で作った太く簡略な原画で、烏を画面いっぱいに大きくし、花火は太い光条のみに減らし、細かい火花は入れていない。精細な原画は小さいサイズでは細い光条と火花が潰れてノイズになるため (2026-12-13 ユーザー指摘、Issue #53)、サイズ帯ごとにマスターを分けた
+- アイコンの再生成は `python3 tools/make-pwa-icons.py` (要 Python 3 + Pillow)
 - 登録は `index.html` 末尾のインラインスクリプトで行う
 
 なお Cloudflare Pages へのデプロイ自体はこの仕組みとは別作業。
