@@ -18,9 +18,10 @@ Two-master structure (same fix amanuma got in its PR #233):
   trails, and there is no fine sparkle detail. It is already full-bleed
   (deep violet sky reaches all four corners, verified in the artwork), so
   no corner flood-fill is applied to it; it is downscaled directly.
-  The maskable icon is the small master scaled to 80% and centred on the
-  night-sky violet sampled from the small master itself, so platform
-  masks that crop the edges never cut into the artwork.
+  The maskable icon is the small master scaled to 77% (see
+  MASKABLE_SCALE_SMALL) and centred on the night-sky violet sampled from
+  the small master itself, so platform masks that crop the edges never
+  cut into the artwork.
 
 Requirements: Python 3 with Pillow installed (e.g. `pip install Pillow`).
 
@@ -46,8 +47,21 @@ PREVIEW_48 = Path("/tmp/icon-48.png")
 # Fraction of the maskable canvas the artwork occupies (safe zone).
 MASKABLE_SCALE = 0.8
 
+# Fraction used for the maskable icon derived from the SMALL master.
+# At MASKABLE_SCALE (0.8) the crow's wingtips reach a radial distance of
+# 0.411 of the canvas width from the centre — just outside the r <= 0.40
+# safe circle maskable masks may crop to. At 0.77 the measured maximum
+# radial distance of near-black pixels (every channel < 50, which
+# excludes the violet sky whose blue channel is ~60) is 0.397, with no
+# near-black pixel outside r = 0.40.
+MASKABLE_SCALE_SMALL = 0.77
+
 # A pixel counts as "near-white" when every channel is at least this bright.
 NEAR_WHITE = 240
+
+# Edge length (px) of the square block examined at each corner by the
+# full-bleed guard for the small master.
+CORNER_BLOCK = 16
 
 
 def is_near_white(pixel):
@@ -106,12 +120,37 @@ def corner_fixed(img):
     return img
 
 
-def make_maskable(img, sky):
-    """Return `img` scaled to MASKABLE_SCALE and centred on a canvas of
+def assert_full_bleed_corners(img, label):
+    """Assert `img` is full-bleed at its corners: NO pixel in the
+    CORNER_BLOCK x CORNER_BLOCK block at any corner may be near-white.
+    Checking a whole block (not just the exact corner pixel) also catches
+    a white patch that starts a few pixels in from the corner, e.g. if
+    regenerated art gains a small white margin along one edge."""
+    w, h = img.size
+    block_origins = [
+        (0, 0),
+        (w - CORNER_BLOCK, 0),
+        (0, h - CORNER_BLOCK),
+        (w - CORNER_BLOCK, h - CORNER_BLOCK),
+    ]
+    for bx, by in block_origins:
+        for y in range(by, by + CORNER_BLOCK):
+            for x in range(bx, bx + CORNER_BLOCK):
+                pixel = img.getpixel((x, y))
+                assert not is_near_white(pixel), (
+                    f"{label} corner block at ({bx}, {by}) contains "
+                    f"near-white pixel ({x}, {y}) = {pixel}; the master "
+                    "must be full-bleed — apply the corner-fill treatment "
+                    "if the art changes"
+                )
+
+
+def make_maskable(img, sky, scale=MASKABLE_SCALE):
+    """Return `img` scaled to `scale` and centred on a canvas of
     the sampled night-sky violet `sky`."""
     w, h = img.size
     canvas = Image.new("RGB", (w, h), sky)
-    scaled_size = (round(w * MASKABLE_SCALE), round(h * MASKABLE_SCALE))
+    scaled_size = (round(w * scale), round(h * scale))
     scaled = img.resize(scaled_size, Image.LANCZOS)
     offset = ((w - scaled_size[0]) // 2, (h - scaled_size[1]) // 2)
     canvas.paste(scaled, offset)
@@ -127,29 +166,37 @@ def main():
     )
     args = parser.parse_args()
 
+    # Load and validate BOTH masters before writing any output, so a
+    # master that fails validation cannot leave a half-updated set of
+    # icons behind.
+    #
     # Detailed master -> 512 (any). Corner-fill + downscale, unchanged
     # from the original single-master pipeline.
     img = corner_fixed(Image.open(MASTER).convert("RGB"))
-    img.resize((512, 512), Image.LANCZOS).save(OUT_512)
-
     # Small master -> 192 (any) and maskable 512. Full-bleed artwork, so
-    # no corner fill; the maskable background is the sky colour sampled
-    # from the small master itself (its top-left corner area).
+    # no corner fill; instead the corner blocks are asserted free of
+    # near-white pixels.
     small = Image.open(MASTER_SMALL).convert("RGB")
-    sw, sh = small.size
-    small_corners = [(0, 0), (sw - 1, 0), (0, sh - 1), (sw - 1, sh - 1)]
-    for corner in small_corners:
-        assert not is_near_white(small.getpixel(corner)), (
-            f"small master corner {corner} is near-white; it must be "
-            "full-bleed — apply the corner-fill treatment if the art changes"
-        )
-    small.resize((192, 192), Image.LANCZOS).save(OUT_192)
+    assert_full_bleed_corners(small, "small master")
+
+    # Derive every output in memory before saving any of them. The
+    # maskable background is the sky colour sampled from the small
+    # master itself (its top-left corner area).
+    out_512 = img.resize((512, 512), Image.LANCZOS)
+    out_192 = small.resize((192, 192), Image.LANCZOS)
     sky = sample_sky_color(small, (0, 0))
-    make_maskable(small, sky).resize((512, 512), Image.LANCZOS).save(OUT_MASKABLE_512)
+    out_maskable = make_maskable(small, sky, MASKABLE_SCALE_SMALL).resize(
+        (512, 512), Image.LANCZOS
+    )
+    preview = small.resize((48, 48), Image.LANCZOS) if args.preview else None
+
+    out_512.save(OUT_512)
+    out_192.save(OUT_192)
+    out_maskable.save(OUT_MASKABLE_512)
 
     written = [str(OUT_512), str(OUT_192), str(OUT_MASKABLE_512)]
-    if args.preview:
-        small.resize((48, 48), Image.LANCZOS).save(PREVIEW_48)
+    if preview is not None:
+        preview.save(PREVIEW_48)
         written.append(f"preview {PREVIEW_48}")
     print(f"wrote {', '.join(written)}")
 

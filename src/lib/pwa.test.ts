@@ -392,9 +392,13 @@ describe('PWA icon tooling (tools/)', () => {
   })
 
   it('PWA-27: generator script actually loads the small master', () => {
-    // Naming the file is not enough: the script must open MASTER_SMALL
-    // so the 192/maskable icons cannot silently fall back to being
-    // derived from the detailed master again.
+    // Naming the file is not enough (that is PWA-26): this pin catches
+    // deletion or renaming of the small-master load
+    // ('Image.open(MASTER_SMALL)') and of the master constant itself
+    // ('MASTER_SMALL'). It is a string-presence check only — it does
+    // not prove the loaded image is what the 192/maskable outputs are
+    // actually derived from; proving that would require executing the
+    // generator, which is outside this file's string-check style.
     const script = readFileSync(iconScriptUrl, 'utf8')
     expect(script).toContain('MASTER_SMALL')
     expect(script).toContain('Image.open(MASTER_SMALL)')
@@ -406,6 +410,10 @@ describe('PWA icon tooling (tools/)', () => {
     // the WebP analogue of the PNG IHDR reads in PWA-8. The small
     // master is downscaled to 512 for the maskable icon, so it must
     // be square and at least that large (no upscaling).
+    // Note: this pin assumes the master's current VP8X encoding. If
+    // the file is ever re-encoded as VP8 or VP8L, the chunk check
+    // below fails loudly — that is intended; the pin would then need
+    // updating to the new chunk layout rather than being weakened.
     const bytes = readFileSync(iconMasterSmallUrl)
     expect(bytes.subarray(12, 16).toString('ascii')).toBe('VP8X')
     const width = bytes.readUIntLE(24, 3) + 1
