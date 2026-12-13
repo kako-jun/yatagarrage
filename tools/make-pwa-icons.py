@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
-"""Derive PWA icons from tools/pwa-icon-master.webp.
+"""Derive PWA icons from two master images.
 
-The master art is presented as an app-icon-style rounded rect on a pure
-white background, so the four corners outside the rounded rect are white.
-PWA icons must be full-bleed squares, so this script flood-fills the
-border-connected near-white corner regions with the night-sky violet
-sampled just inside each corner, then downscales to 192x192 and 512x512.
+Two-master structure (same fix amanuma got in its PR #233):
 
-Interior bright spark pixels are not border-connected, so they are left
-untouched.
-
-It also emits a dedicated maskable icon: the corner-fixed art scaled to
-80% and centred on the sampled night-sky violet, so platform masks that
-crop the edges never cut into the artwork.
+- Detailed master ``tools/pwa-icon-master.webp`` -> ``pwa-icon-512.png``.
+  The master art is presented as an app-icon-style rounded rect on a pure
+  white background, so the four corners outside the rounded rect are white.
+  PWA icons must be full-bleed squares, so this script flood-fills the
+  border-connected near-white corner regions with the night-sky violet
+  sampled just inside each corner, then downscales to 512x512. Interior
+  bright spark pixels are not border-connected, so they are left untouched.
+- Small master ``tools/pwa-icon-master-small.webp`` -> ``pwa-icon-192.png``
+  and ``pwa-icon-maskable-512.png``. The detailed art's many fine firework
+  rays and sparkles collapse into sparkle noise at small sizes, so the
+  small master is a separate image-generated bold/simplified artwork: the
+  crow is larger in the frame, the firework is reduced to thick glowing
+  trails, and there is no fine sparkle detail. It is already full-bleed
+  (deep violet sky reaches all four corners, verified in the artwork), so
+  no corner flood-fill is applied to it; it is downscaled directly.
+  The maskable icon is the small master scaled to 80% and centred on the
+  night-sky violet sampled from the small master itself, so platform
+  masks that crop the edges never cut into the artwork.
 
 Requirements: Python 3 with Pillow installed (e.g. `pip install Pillow`).
 
 Usage: python3 tools/make-pwa-icons.py [--preview]
-  --preview  also write a 48x48 preview to /tmp/icon-48.png
+  --preview  also write a 48x48 preview (from the small master, the size
+             class it is designed for) to /tmp/icon-48.png
              (opt-in; by default no preview is written)
 """
 
@@ -28,6 +37,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 MASTER = ROOT / "tools" / "pwa-icon-master.webp"
+MASTER_SMALL = ROOT / "tools" / "pwa-icon-master-small.webp"
 OUT_192 = ROOT / "public" / "pwa-icon-192.png"
 OUT_512 = ROOT / "public" / "pwa-icon-512.png"
 OUT_MASKABLE_512 = ROOT / "public" / "pwa-icon-maskable-512.png"
@@ -80,12 +90,26 @@ def fill_corner(img, corner, color):
                     stack.append((nx, ny))
 
 
-def make_maskable(img):
-    """Return the corner-fixed art scaled to MASKABLE_SCALE and centred
-    on a canvas of the sampled night-sky violet (the colour the top-left
-    corner was flood-filled with)."""
+def corner_fixed(img):
+    """Flood-fill any near-white corners of `img` (in place) with the sky
+    colour sampled just inside each corner, and assert none remain."""
     w, h = img.size
-    sky = img.getpixel((0, 0))
+    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+
+    for corner in corners:
+        if is_near_white(img.getpixel(corner)):
+            fill_corner(img, corner, sample_sky_color(img, corner))
+
+    # Sanity check: no corner may remain near-white after the fill.
+    for corner in corners:
+        assert not is_near_white(img.getpixel(corner)), f"corner {corner} still white"
+    return img
+
+
+def make_maskable(img, sky):
+    """Return `img` scaled to MASKABLE_SCALE and centred on a canvas of
+    the sampled night-sky violet `sky`."""
+    w, h = img.size
     canvas = Image.new("RGB", (w, h), sky)
     scaled_size = (round(w * MASKABLE_SCALE), round(h * MASKABLE_SCALE))
     scaled = img.resize(scaled_size, Image.LANCZOS)
@@ -103,24 +127,29 @@ def main():
     )
     args = parser.parse_args()
 
-    img = Image.open(MASTER).convert("RGB")
-    w, h = img.size
-    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
-
-    for corner in corners:
-        if is_near_white(img.getpixel(corner)):
-            fill_corner(img, corner, sample_sky_color(img, corner))
-
-    # Sanity check: no corner may remain near-white after the fill.
-    for corner in corners:
-        assert not is_near_white(img.getpixel(corner)), f"corner {corner} still white"
-
+    # Detailed master -> 512 (any). Corner-fill + downscale, unchanged
+    # from the original single-master pipeline.
+    img = corner_fixed(Image.open(MASTER).convert("RGB"))
     img.resize((512, 512), Image.LANCZOS).save(OUT_512)
-    img.resize((192, 192), Image.LANCZOS).save(OUT_192)
-    make_maskable(img).resize((512, 512), Image.LANCZOS).save(OUT_MASKABLE_512)
+
+    # Small master -> 192 (any) and maskable 512. Full-bleed artwork, so
+    # no corner fill; the maskable background is the sky colour sampled
+    # from the small master itself (its top-left corner area).
+    small = Image.open(MASTER_SMALL).convert("RGB")
+    sw, sh = small.size
+    small_corners = [(0, 0), (sw - 1, 0), (0, sh - 1), (sw - 1, sh - 1)]
+    for corner in small_corners:
+        assert not is_near_white(small.getpixel(corner)), (
+            f"small master corner {corner} is near-white; it must be "
+            "full-bleed — apply the corner-fill treatment if the art changes"
+        )
+    small.resize((192, 192), Image.LANCZOS).save(OUT_192)
+    sky = sample_sky_color(small, (0, 0))
+    make_maskable(small, sky).resize((512, 512), Image.LANCZOS).save(OUT_MASKABLE_512)
+
     written = [str(OUT_512), str(OUT_192), str(OUT_MASKABLE_512)]
     if args.preview:
-        img.resize((48, 48), Image.LANCZOS).save(PREVIEW_48)
+        small.resize((48, 48), Image.LANCZOS).save(PREVIEW_48)
         written.append(f"preview {PREVIEW_48}")
     print(f"wrote {', '.join(written)}")
 
