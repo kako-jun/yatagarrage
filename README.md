@@ -1,5 +1,10 @@
 # Yatagarrage: Hanabi Sparkout
 
+<p>
+  <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-d5030226&format=image&theme=github" alt="Visitors" align="middle"></a>
+  <a href="https://nostalgic.llll-ll.com/yokoso"><img src="https://api.nostalgic.llll-ll.com/yokoso?action=get&id=github-d5030226&format=image" alt="Welcome" align="middle"></a>
+</p>
+
 花火大会の上空を飛ぶ八咫烏を、安全なエリアへ誘導して花火弾幕をしのぐブラウザゲーム。画面を 3×3 の 9 エリアに分け、実際の弾の分布から危険なエリアを赤く予告する (FF14 風 AoE)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
